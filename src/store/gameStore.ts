@@ -43,13 +43,21 @@ export interface FloatingText {
   ttl: number;
 }
 
+export interface EnemyDeathBurst {
+  id: number;
+  mutations: MutationLoadout;
+  isBoss: boolean;
+}
+
 export interface CombatEvents {
   playerLunge: number; // 0..1 animation pulse
   enemyLunge: number; // 0..1 animation pulse
+  enemyEnter: number; // 1..0 slide in from right
   playerHurt: number; // 0..1 flash
   enemyHurt: number; // 0..1 flash
   transformFlash: number; // 0..1 flash when equipping/mutating!
   screenShake: number;
+  deathBurst: EnemyDeathBurst | null;
   floatingTexts: FloatingText[];
 }
 
@@ -80,11 +88,17 @@ function createInitialSave(): GameSaveData {
       weapon: null,
       armor: null,
       relic: null,
+      hat: null,
+      cape: null,
+      shoes: null,
     },
     equipSlotLevels: {
       weapon: 1,
       armor: 1,
       relic: 1,
+      hat: 1,
+      cape: 1,
+      shoes: 1,
     },
     lockedGeneSlots: [],
     unlockedHybrids: [],
@@ -97,6 +111,7 @@ function createInitialSave(): GameSaveData {
 }
 
 let floatingIdCounter = 1;
+let burstIdCounter = 1;
 let saveTimer: number | null = null;
 
 interface GameStoreState {
@@ -168,10 +183,12 @@ export const useGameStore = create<GameStoreState>((setState, getState) => ({
   events: {
     playerLunge: 0,
     enemyLunge: 0,
+    enemyEnter: 1,
     playerHurt: 0,
     enemyHurt: 0,
     transformFlash: 0,
     screenShake: 0,
+    deathBurst: null,
     floatingTexts: [],
   },
   playerAttackAcc: 0,
@@ -262,6 +279,10 @@ export const useGameStore = create<GameStoreState>((setState, getState) => ({
     if (st.enemy.isBoss) return;
     const computed = calcSaveStats(st.save);
     setState({
+      events: {
+        ...st.events,
+        enemyEnter: 1,
+      },
       enemy: spawnEnemy(st.save.stage, WAVES_PER_STAGE, true),
       playerHp: computed.stats.hp,
       playerMaxHp: computed.stats.hp,
@@ -331,6 +352,10 @@ export const useGameStore = create<GameStoreState>((setState, getState) => ({
       pendingDevour: null,
       playerHp: computed.stats.hp,
       playerMaxHp: computed.stats.hp,
+      events: {
+        ...st.events,
+        enemyEnter: 1,
+      },
       enemy: spawnEnemy(st.save.stage, st.save.wave, false),
       save: {
         ...st.save,
@@ -495,7 +520,15 @@ export const useGameStore = create<GameStoreState>((setState, getState) => ({
       playerMaxHp: computed.stats.hp,
       playerHp: Math.min(computed.stats.hp, st.playerHp + 15),
     });
-    const label = slot === 'weapon' ? '武器' : slot === 'armor' ? '護甲' : '聖物';
+    const labelMap: Record<EquipSlot, string> = {
+      weapon: '武器',
+      armor: '護甲',
+      relic: '聖物',
+      hat: '帽子',
+      cape: '披風',
+      shoes: '鞋子',
+    };
+    const label = labelMap[slot];
     getState().triggerTransformFlash(`${label}槽位強化至 Lv.${curLv + count}！`);
     playUpgrade();
     getState().scheduleSave();
@@ -630,10 +663,12 @@ export const useGameStore = create<GameStoreState>((setState, getState) => ({
     const events: CombatEvents = {
       playerLunge: Math.max(0, st.events.playerLunge - clampedDt * 5.2),
       enemyLunge: Math.max(0, st.events.enemyLunge - clampedDt * 5.2),
+      enemyEnter: Math.max(0, st.events.enemyEnter - clampedDt * 2.6),
       playerHurt: Math.max(0, st.events.playerHurt - clampedDt * 4.5),
       enemyHurt: Math.max(0, st.events.enemyHurt - clampedDt * 4.5),
       transformFlash: Math.max(0, st.events.transformFlash - clampedDt * 2.4),
       screenShake: Math.max(0, st.events.screenShake - clampedDt * 4.5),
+      deathBurst: st.events.deathBurst,
       floatingTexts: st.events.floatingTexts
         .map((ft) => ({ ...ft, y: ft.y - clampedDt * 0.14, ttl: ft.ttl - clampedDt }))
         .filter((ft) => ft.ttl > 0),
@@ -719,6 +754,15 @@ export const useGameStore = create<GameStoreState>((setState, getState) => ({
 
     // Handle enemy killed
     if (enemy.hp <= 0) {
+      // Trigger pixel shatter burst of the defeated enemy!
+      events.deathBurst = {
+        id: burstIdCounter++,
+        mutations: enemy.mutations,
+        isBoss: enemy.isBoss,
+      };
+      events.enemyEnter = 1;
+      events.screenShake = Math.max(events.screenShake, enemy.isBoss ? 0.9 : 0.35);
+
       const rewards = calcKillRewards(enemy, stats);
       let newXp = nextSave.xp + rewards.xp;
       let newLevel = nextSave.level;
@@ -754,4 +798,38 @@ export const useGameStore = create<GameStoreState>((setState, getState) => ({
           inventory: nextInv,
         };
         lastBanner = `擊敗 BOSS！請選擇要吞噬的基因`;
-       
+        events.screenShake = 0.8;
+      } else {
+        const nextWave = nextSave.wave + 1;
+        const spawnBossNow = nextWave > WAVES_PER_STAGE && nextSave.autoBoss;
+        const clampedWave = nextWave > WAVES_PER_STAGE ? WAVES_PER_STAGE : nextWave;
+        nextSave = {
+          ...nextSave,
+          wave: spawnBossNow ? WAVES_PER_STAGE : clampedWave,
+          gold: nextSave.gold + rewards.gold,
+          dna: nextSave.dna + rewards.dna,
+          xp: newXp,
+          level: newLevel,
+          kills: nextSave.kills + 1,
+          inventory: nextInv,
+        };
+        enemy = spawnEnemy(nextSave.stage, spawnBossNow ? WAVES_PER_STAGE : clampedWave, spawnBossNow);
+      }
+      saveDirty = true;
+    }
+
+    setState({
+      save: nextSave,
+      playerHp,
+      playerMaxHp: stats.hp,
+      enemy,
+      events,
+      playerAttackAcc,
+      enemyAttackAcc,
+      regenAcc,
+      pendingDevour,
+      lastBanner,
+    });
+    if (saveDirty) getState().scheduleSave();
+  },
+}));

@@ -217,8 +217,8 @@ export const GENE_DEFS: GeneDef[] = [
     rarity: 'rare',
     description: '咔噠咔噠超快移動，褲子穿不進去啦。',
     drawKind: 'legs_insect',
-    overridesEquipVisual: ['armor'],
-    overrideReason: '六足外骨骼覆蓋護甲下擺外觀（屬性保留）',
+    overridesEquipVisual: ['armor', 'shoes'],
+    overrideReason: '六足外骨骼覆蓋護甲下擺與鞋子外觀（屬性保留）',
     stats: s({ def: 6, spd: 0.22, thorns: 3 }),
   },
   {

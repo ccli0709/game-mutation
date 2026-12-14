@@ -62,10 +62,15 @@ const SLOT_LABEL: Record<GeneSlot, string> = {
 };
 
 const EQUIP_LABEL: Record<EquipSlot, string> = {
+  hat: '帽子',
+  cape: '披風',
   weapon: '武器',
   armor: '護甲',
+  shoes: '鞋子',
   relic: '聖物',
 };
+
+const EQUIP_SLOT_ORDER: EquipSlot[] = ['hat', 'cape', 'weapon', 'armor', 'shoes', 'relic'];
 
 function formatStatsShort(stats: Stats): string {
   const parts: string[] = [];
@@ -427,16 +432,8 @@ export function App() {
             {tab === 'equip' && (
               <div className="equip-tab">
                 <div className="paperdoll-box">
-                  <CreaturePreview
-                    mutations={save.mutations}
-                    equipped={save.equipped}
-                    activeHybridPaletteId={save.activeHybridPaletteId}
-                    equipSlotLevels={save.equipSlotLevels}
-                    size={92}
-                    className="paperdoll-sprite"
-                  />
                   <div className="equipped-slots">
-                    {(['weapon', 'armor', 'relic'] as EquipSlot[]).map((eqSlot) => {
+                    {EQUIP_SLOT_ORDER.map((eqSlot) => {
                       const eq = save.equipped[eqSlot];
                       const slotLv = save.equipSlotLevels[eqSlot] ?? 1;
                       const slotMultPct = Math.round((getSlotUpgradeMult(slotLv) - 1) * 100);
@@ -614,4 +611,86 @@ export function App() {
                     className="btn-mini danger"
                     onClick={() => {
                       if (window.confirm('確定要重置整隻怪寶與進度嗎？')) {
-                
+                        void resetSave();
+                      }
+                    }}
+                  >
+                    <RotateCcw size={13} /> 重置存檔
+                  </button>
+                </div>
+
+                <div className="fam-filter">
+                  {(['all', 'carapace', 'abyss', 'bone', 'void', 'magma', 'starter'] as const).map(
+                    (f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        className={`filter-chip ${codexFamily === f ? 'active' : ''}`}
+                        onClick={() => setCodexFamily(f)}
+                      >
+                        {f === 'all' ? '全部' : FAMILY_META[f].name}
+                      </button>
+                    ),
+                  )}
+                </div>
+
+                <div className="codex-grid">
+                  {filteredCodex.map((gene) => {
+                    const owned = save.geneCollection[gene.id];
+                    const isEquipped = save.mutations[gene.slot].geneId === gene.id;
+                    const fam = FAMILY_META[gene.family];
+                    return (
+                      <button
+                        key={gene.id}
+                        type="button"
+                        className={`codex-card ${owned ? 'owned' : 'locked'} ${isEquipped ? 'equipped' : ''}`}
+                        disabled={!owned}
+                        onClick={() => equipGeneFromCollection(gene.id)}
+                        style={{ borderColor: owned ? fam.color : undefined }}
+                      >
+                        <div className="codex-card-top">
+                          <span className="fam-badge" style={{ background: owned ? fam.color : '#444' }}>
+                            {fam.badge}
+                          </span>
+                          <span className="slot-pill">{SLOT_LABEL[gene.slot]}</span>
+                          {owned && <span className="tier-badge">T{owned.tier}</span>}
+                        </div>
+                        <div className="codex-name">{owned ? gene.name : '？？？未吞噬'}</div>
+                        <div className="codex-hint">
+                          {isEquipped ? '目前裝配中' : owned ? '點擊裝回此部位' : '擊敗對應 BOSS 獲取'}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+
+        <DevourModal />
+        <OfflineModal />
+        {showMobileAdminWarn && (
+          <div className="modal-backdrop">
+            <div className="modal-card">
+              <div className="modal-title">
+                <Monitor size={20} />
+                <span>請改用電腦瀏覽器操作</span>
+              </div>
+              <p className="modal-sub">
+                後台管理與錨點預覽器需要滿版桌面畫面（寬度 ≥ 1024px 且使用滑鼠指標），手機瀏覽器無法切換進入。
+              </p>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => setShowMobileAdminWarn(false)}
+              >
+                知道了
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

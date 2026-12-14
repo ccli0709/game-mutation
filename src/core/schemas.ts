@@ -30,8 +30,24 @@ export const CORE_BODY_SLOTS: readonly GeneSlot[] = [
   'tail',
 ];
 
-export const EquipSlotSchema = z.enum(['weapon', 'armor', 'relic']);
+export const EquipSlotSchema = z.enum([
+  'weapon',
+  'armor',
+  'relic',
+  'hat',
+  'cape',
+  'shoes',
+]);
 export type EquipSlot = z.infer<typeof EquipSlotSchema>;
+
+export const ALL_EQUIP_SLOTS: readonly EquipSlot[] = [
+  'weapon',
+  'armor',
+  'relic',
+  'hat',
+  'cape',
+  'shoes',
+];
 
 export const RaritySchema = z.enum(['common', 'rare', 'epic', 'legendary']);
 export type Rarity = z.infer<typeof RaritySchema>;
@@ -120,9 +136,12 @@ export const MutationLoadoutSchema = z.object({
 export type MutationLoadout = z.infer<typeof MutationLoadoutSchema>;
 
 export const EquippedGearSchema = z.object({
-  weapon: EquipItemSchema.nullable(),
-  armor: EquipItemSchema.nullable(),
-  relic: EquipItemSchema.nullable(),
+  weapon: EquipItemSchema.nullable().default(null),
+  armor: EquipItemSchema.nullable().default(null),
+  relic: EquipItemSchema.nullable().default(null),
+  hat: EquipItemSchema.nullable().default(null),
+  cape: EquipItemSchema.nullable().default(null),
+  shoes: EquipItemSchema.nullable().default(null),
 });
 export type EquippedGear = z.infer<typeof EquippedGearSchema>;
 
@@ -219,6 +238,9 @@ export const EquipSlotLevelsSchema = z.object({
   weapon: z.number().int().min(1).default(1),
   armor: z.number().int().min(1).default(1),
   relic: z.number().int().min(1).default(1),
+  hat: z.number().int().min(1).default(1),
+  cape: z.number().int().min(1).default(1),
+  shoes: z.number().int().min(1).default(1),
 });
 export type EquipSlotLevels = z.infer<typeof EquipSlotLevelsSchema>;
 
@@ -238,11 +260,20 @@ export const GameSaveDataSchema = z.object({
   bossKills: z.number().int().min(0).default(0),
   mutations: MutationLoadoutSchema,
   equipped: EquippedGearSchema,
-  equipSlotLevels: EquipSlotLevelsSchema.default({ weapon: 1, armor: 1, relic: 1 }),
+  equipSlotLevels: EquipSlotLevelsSchema.default({
+    weapon: 1,
+    armor: 1,
+    relic: 1,
+    hat: 1,
+    cape: 1,
+    shoes: 1,
+  }),
   lockedGeneSlots: z.array(GeneSlotSchema).default([]),
   unlockedHybrids: z.array(z.string()).default([]),
   activeHybridPaletteId: z.string().nullable().default(null),
   inventory: z.array(EquipItemSchema).default([]),
   discoveredGenes: z.array(z.string()).default([]),
   geneCollection: z.record(z.string(), MutationSlotStateSchema).default({}),
-  lastSavedAt: z.number().defaul
+  lastSavedAt: z.number().default(() => Date.now()),
+});
+export type GameSaveData = z.infer<typeof GameSaveDataSchema>;

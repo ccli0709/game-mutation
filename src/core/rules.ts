@@ -2,6 +2,7 @@ import { getEquipDef } from './equips.ts';
 import { FAMILY_META, FAMILY_PALETTES, getGeneDef } from './genes.ts';
 import { HYBRID_PALETTE_MAP } from './hybrids.ts';
 import {
+  ALL_EQUIP_SLOTS,
   CORE_BODY_SLOTS,
   type ActiveSynergy,
   type DevourChoice,
@@ -19,7 +20,14 @@ import {
   type Stats,
 } from './schemas.ts';
 
-export const DEFAULT_SLOT_LEVELS: EquipSlotLevels = { weapon: 1, armor: 1, relic: 1 };
+export const DEFAULT_SLOT_LEVELS: EquipSlotLevels = {
+  weapon: 1,
+  armor: 1,
+  relic: 1,
+  hat: 1,
+  cape: 1,
+  shoes: 1,
+};
 
 export function getSlotUpgradeCost(level: number): number {
   return Math.round(35 * Math.pow(1.48, Math.max(0, level - 1)));
@@ -38,7 +46,14 @@ export function getSlotUpgradeMult(level: number): number {
 }
 
 export function getEquipMilestoneGlow(levels: EquipSlotLevels): string | undefined {
-  const maxLv = Math.max(levels.weapon, levels.armor, levels.relic);
+  const maxLv = Math.max(
+    levels.weapon,
+    levels.armor,
+    levels.relic,
+    levels.hat,
+    levels.cape,
+    levels.shoes,
+  );
   if (maxLv >= 50) return '#ff52e5';
   if (maxLv >= 25) return '#ffd43b';
   if (maxLv >= 10) return '#4fd1ff';
@@ -215,7 +230,7 @@ export function computeTotalStats(
 
   // Equipment (always applied even if visual is hidden by gene override!)
   // Multiplied by permanent Equip Slot Level!
-  for (const slot of ['weapon', 'armor', 'relic'] as EquipSlot[]) {
+  for (const slot of ALL_EQUIP_SLOTS) {
     const item = equipped[slot];
     if (item) {
       addStats(total, item.stats, getSlotUpgradeMult(equipSlotLevels[slot] ?? 1));
@@ -301,6 +316,9 @@ export function resolveAppearance(
     weapon: { x: 48, y: 41 },
     armor: { x: 32, y: 41 },
     relic: { x: 32, y: 12 },
+    hat: { x: 32, y: 15 },
+    cape: { x: 32, y: 39 },
+    shoes: { x: 32, y: 54 },
   };
 
   // Slight rig adaptation by torso gene
@@ -348,7 +366,7 @@ export function resolveAppearance(
   }
 
   const hiddenEquips: HiddenEquipInfo[] = [];
-  for (const eqSlot of ['armor', 'relic', 'weapon'] as EquipSlot[]) {
+  for (const eqSlot of ALL_EQUIP_SLOTS) {
     const item = equipped[eqSlot];
     if (!item) continue;
 
@@ -360,10 +378,16 @@ export function resolveAppearance(
 
     const eqDef = getEquipDef(item.defId);
     let zIndex = 70;
-    if (eqSlot === 'armor') {
+    if (eqSlot === 'cape') {
+      zIndex = 8; // behind back/torso like wings & capes!
+    } else if (eqSlot === 'shoes') {
+      zIndex = 34; // right over legs!
+    } else if (eqSlot === 'armor') {
       zIndex = eqDef.drawKind === 'equip_cape' ? 15 : 45;
     } else if (eqSlot === 'relic') {
       zIndex = 55;
+    } else if (eqSlot === 'hat') {
+      zIndex = 58; // right on top of the big chibi head!
     }
 
     layers.push({

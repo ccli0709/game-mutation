@@ -3,6 +3,79 @@ import { getStageTheme } from '../engine/enemies.ts';
 import { getCreatureSprite } from '../renderer/creatureCache.ts';
 import { useGameStore } from '../store/gameStore.ts';
 
+interface PixelParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  rot: number;
+  vrot: number;
+  life: number;
+  maxLife: number;
+}
+
+interface PopRing {
+  x: number;
+  y: number;
+  life: number;
+  maxLife: number;
+  maxRadius: number;
+}
+
+function spawnSpritePixelBurst(
+  sprite: HTMLCanvasElement,
+  cx: number,
+  groundY: number,
+  drawSize: number,
+): PixelParticle[] {
+  const sampleGrid = 14;
+  const off = document.createElement('canvas');
+  off.width = sampleGrid;
+  off.height = sampleGrid;
+  const octx = off.getContext('2d');
+  if (!octx) return [];
+
+  octx.drawImage(sprite, 0, 0, sampleGrid, sampleGrid);
+  const data = octx.getImageData(0, 0, sampleGrid, sampleGrid).data;
+  const cellPx = drawSize / sampleGrid;
+  const particles: PixelParticle[] = [];
+
+  for (let gy = 0; gy < sampleGrid; gy += 1) {
+    for (let gx = 0; gx < sampleGrid; gx += 1) {
+      const idx = (gy * sampleGrid + gx) * 4;
+      const a = data[idx + 3];
+      if (a < 140) continue;
+
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+
+      const px = cx - drawSize / 2 + (gx + 0.5) * cellPx;
+      const py = groundY - drawSize + 8 + (gy + 0.5) * cellPx;
+      const dx = px - cx;
+      const dy = py - (groundY - drawSize * 0.45);
+      const dist = Math.max(8, Math.hypot(dx, dy));
+      const speed = 110 + Math.random() * 190;
+
+      particles.push({
+        x: px,
+        y: py,
+        vx: (dx / dist) * speed + (Math.random() - 0.5) * 90,
+        vy: (dy / dist) * speed - 95 - Math.random() * 110,
+        size: cellPx * (0.78 + Math.random() * 0.45),
+        color: `rgb(${r},${g},${b})`,
+        rot: Math.random() * Math.PI,
+        vrot: (Math.random() - 0.5) * 14,
+        life: 0.56 + Math.random() * 0.24,
+        maxLife: 0.56 + Math.random() * 0.24,
+      });
+    }
+  }
+  return particles;
+}
+
 export function BattleStage() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const save = useGameStore((s) => s.save);
@@ -15,6 +88,9 @@ export function BattleStage() {
   useEffect(() => {
     let raf = 0;
     let last = performance.now();
+    let lastBurstId = 0;
+    let particles: PixelParticle[] = [];
+    let popRings: PopRing[] = [];
 
     const frame = (now: number) => {
       const dt = Math.min(0.08, (now - last) / 1000);
@@ -48,40 +124,77 @@ export function BattleStage() {
           ctx.fillStyle = sky;
           ctx.fillRect(0, 0, w, h);
 
-          // Decorative drifting candy blobs / clouds / stars
-          for (let i = 0; i < 6; i += 1) {
-            const bx = ((i * 78 + t * (10 + i * 3)) % (w + 60)) - 30;
-            const by = 28 + (i % 3) * 34 + Math.sin(t * 1.6 + i) * 6;
-            ctx.fillStyle = 'rgba(255,255,255,0.22)';
+          // Pop-art rotating sunburst rays!
+          ctx.save();
+          ctx.translate(w * 0.5, h * 0.58);
+          ctx.rotate(t * 0.08);
+          for (let i = 0; i < 16; i += 1) {
+            ctx.rotate(Math.PI / 8);
+            ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0)';
             ctx.beginPath();
-            ctx.arc(bx, by, 10 + (i % 2) * 8, 0, Math.PI * 2);
+            ctx.moveTo(0, 0);
+            ctx.lineTo(-28, -w);
+            ctx.lineTo(28, -w);
+            ctx.closePath();
             ctx.fill();
           }
+          ctx.restore();
 
-          // Rolling hills silhouette
-          ctx.fillStyle = 'rgba(0,0,0,0.12)';
+          // Subtle comic halftone dot strip across upper sky
+          ctx.fillStyle = 'rgba(28, 18, 41, 0.08)';
+          for (let y = 10; y < h * 0.52; y += 14) {
+            for (let x = 8; x < w; x += 14) {
+              const r = Math.max(0.8, 2.2 - (y / (h * 0.52)) * 1.6);
+              ctx.beginPath();
+              ctx.arc(x + ((y / 14) % 2) * 7, y, r, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+
+          // Decorative drifting candy puffs
+          for (let i = 0; i < 5; i += 1) {
+            const bx = ((i * 92 + t * (9 + i * 2.5)) % (w + 70)) - 35;
+            const by = 32 + (i % 3) * 28 + Math.sin(t * 1.5 + i) * 5;
+            ctx.fillStyle = 'rgba(255,253,247,0.72)';
+            ctx.strokeStyle = '#1c1229';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(bx, by, 10 + (i % 2) * 6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+
+          // Rolling hills silhouette with bold comic ink line
+          ctx.fillStyle = 'rgba(28,18,41,0.12)';
           ctx.beginPath();
-          ctx.moveTo(0, h * 0.72);
+          ctx.moveTo(0, h * 0.74);
           for (let x = 0; x <= w; x += 24) {
-            ctx.lineTo(x, h * 0.67 + Math.sin(x * 0.025 + st.save.stage) * 12);
+            ctx.lineTo(x, h * 0.68 + Math.sin(x * 0.025 + st.save.stage) * 11);
           }
           ctx.lineTo(w, h);
           ctx.lineTo(0, h);
           ctx.closePath();
           ctx.fill();
 
-          // Ground strip
+          // Ground strip with bold comic border
           ctx.fillStyle = curTheme.ground;
           ctx.fillRect(0, h * 0.74, w, h * 0.26);
           ctx.fillStyle = curTheme.groundTop;
-          ctx.fillRect(0, h * 0.74, w, 8);
+          ctx.fillRect(0, h * 0.74, w, 10);
+          ctx.fillStyle = '#1c1229';
+          ctx.fillRect(0, h * 0.74, w, 3);
 
-          // Ground sparkles
-          for (let i = 0; i < 8; i += 1) {
-            const gx = (i * 58 + 18) % w;
-            const gy = h * 0.8 + (i % 2) * 16;
-            ctx.fillStyle = `${curTheme.accent}66`;
-            ctx.fillRect(gx, gy, 8, 4);
+          // Ground sticker dashes
+          for (let i = 0; i < 7; i += 1) {
+            const gx = (i * 64 + 14) % w;
+            const gy = h * 0.82 + (i % 2) * 14;
+            ctx.fillStyle = `${curTheme.accent}`;
+            ctx.strokeStyle = '#1c1229';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.roundRect(gx, gy, 16, 6, 3);
+            ctx.fill();
+            ctx.stroke();
           }
 
           // Prepare sprites
@@ -94,7 +207,14 @@ export function BattleStage() {
           );
           const { canvas: eSprite } = getCreatureSprite(
             st.enemy.mutations,
-            { weapon: null, armor: null, relic: null },
+            {
+              weapon: null,
+              armor: null,
+              relic: null,
+              hat: null,
+              cape: null,
+              shoes: null,
+            },
             true,
           );
 
@@ -167,9 +287,9 @@ export function BattleStage() {
             ctx.stroke();
           }
 
-          // Draw player sprite
+          // Draw player sprite (smooth die-cut vinyl sticker!)
           ctx.save();
-          ctx.imageSmoothingEnabled = false;
+          ctx.imageSmoothingEnabled = true;
           ctx.translate(pX, groundY + pBob);
           ctx.scale(pSquashX, pSquashY);
           // Chimera RGB glitch jitter
@@ -205,13 +325,52 @@ export function BattleStage() {
             }
           }
 
-          // ENEMY transform & animation
+          // ENEMY transform & animation (slides in smoothly from the right!)
           const isBoss = st.enemy.isBoss;
           const eSize = Math.round(pSize * (isBoss ? 1.24 : 0.92));
           const eBob = Math.sin(t * 4.4 + 1.5) * (isBoss ? 6 : 4);
-          const eX = w * 0.74 - Math.sin(ev.enemyLunge * Math.PI) * 32;
+          const enterT = Math.max(0, Math.min(1, ev.enemyEnter));
+          const easeOut = 1 - Math.pow(1 - enterT, 3);
+          const baseEX = w * 0.74;
+          const eX = baseEX + w * 0.44 * enterT - Math.sin(ev.enemyLunge * Math.PI) * 32;
+          const enterAlpha = enterT > 0.7 ? (1 - enterT) / 0.3 : 1;
+          const enterScaleX = 1 + Math.sin(easeOut * Math.PI) * 0.08 * (enterT > 0 ? 1 : 0);
+          const enterScaleY = 1 - Math.sin(easeOut * Math.PI) * 0.06 * (enterT > 0 ? 1 : 0);
+
+          // Spawn pixel-shatter particles whenever a new enemy defeat occurs
+          if (ev.deathBurst && ev.deathBurst.id !== lastBurstId) {
+            lastBurstId = ev.deathBurst.id;
+            const { canvas: deadSprite } = getCreatureSprite(
+              ev.deathBurst.mutations,
+              {
+                weapon: null,
+                armor: null,
+                relic: null,
+                hat: null,
+                cape: null,
+                shoes: null,
+              },
+              true,
+            );
+            const deadSize = Math.round(pSize * (ev.deathBurst.isBoss ? 1.24 : 0.92));
+            particles = particles.concat(
+              spawnSpritePixelBurst(deadSprite, baseEX, groundY, deadSize),
+            );
+            popRings.push({
+              x: baseEX,
+              y: groundY - deadSize * 0.44,
+              life: 0.38,
+              maxLife: 0.38,
+              maxRadius: deadSize * 0.85,
+            });
+            if (particles.length > 320) {
+              particles = particles.slice(particles.length - 320);
+            }
+          }
 
           // Enemy shadow
+          ctx.save();
+          ctx.globalAlpha = enterAlpha;
           ctx.fillStyle = 'rgba(20, 8, 36, 0.32)';
           ctx.beginPath();
           ctx.ellipse(eX, groundY + 2, eSize * 0.35, 9, 0, 0, Math.PI * 2);
@@ -226,26 +385,77 @@ export function BattleStage() {
           }
 
           ctx.save();
-          ctx.imageSmoothingEnabled = false;
+          ctx.imageSmoothingEnabled = true;
           ctx.translate(eX, groundY + eBob);
+          ctx.scale(enterScaleX, enterScaleY);
           if (ev.enemyHurt > 0.25) {
             ctx.filter = 'brightness(2.1)';
           }
           ctx.drawImage(eSprite, -eSize / 2, -eSize + 8, eSize, eSize);
           ctx.filter = 'none';
           ctx.restore();
+          ctx.restore();
 
-          // Floating damage/loot texts
+          // Update & draw expanding defeat pop rings
+          for (let i = popRings.length - 1; i >= 0; i -= 1) {
+            const ring = popRings[i];
+            ring.life -= dt;
+            if (ring.life <= 0) {
+              popRings.splice(i, 1);
+              continue;
+            }
+            const progress = 1 - ring.life / ring.maxLife;
+            ctx.save();
+            ctx.globalAlpha = (1 - progress) * 0.85;
+            ctx.strokeStyle = '#fffdf7';
+            ctx.lineWidth = 5 * (1 - progress);
+            ctx.beginPath();
+            ctx.arc(ring.x, ring.y, 14 + ring.maxRadius * progress, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Update & draw pixel-burst shatter particles fading out!
+          for (let i = particles.length - 1; i >= 0; i -= 1) {
+            const pt = particles[i];
+            pt.life -= dt;
+            if (pt.life <= 0) {
+              particles.splice(i, 1);
+              continue;
+            }
+            pt.vy += 460 * dt;
+            pt.x += pt.vx * dt;
+            pt.y += pt.vy * dt;
+            pt.rot += pt.vrot * dt;
+
+            const ratio = pt.life / pt.maxLife;
+            const s = pt.size * (0.4 + 0.6 * ratio);
+            ctx.save();
+            ctx.globalAlpha = Math.max(0, ratio);
+            ctx.translate(pt.x, pt.y);
+            ctx.rotate(pt.rot);
+            ctx.fillStyle = pt.color;
+            ctx.fillRect(-s / 2, -s / 2, s, s);
+            ctx.strokeStyle = 'rgba(28, 18, 41, 0.55)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(-s / 2, -s / 2, s, s);
+            ctx.restore();
+          }
+
+          // Floating comic pop damage/loot texts
           ctx.textAlign = 'center';
           for (const ft of ev.floatingTexts) {
             ctx.save();
             ctx.globalAlpha = Math.min(1, ft.ttl * 1.6);
-            ctx.font = ft.isCrit ? '900 22px system-ui, sans-serif' : '800 16px system-ui, sans-serif';
-            ctx.strokeStyle = '#1b0e2e';
-            ctx.lineWidth = 4;
-            ctx.strokeText(ft.text, ft.x * w, ft.y * h);
+            ctx.translate(ft.x * w, ft.y * h);
+            ctx.rotate(ft.isCrit ? -0.11 : 0.04);
+            ctx.font = ft.isCrit ? '900 24px system-ui, sans-serif' : '900 17px system-ui, sans-serif';
+            ctx.strokeStyle = '#1c1229';
+            ctx.lineWidth = 5;
+            ctx.lineJoin = 'round';
+            ctx.strokeText(ft.text, 0, 0);
             ctx.fillStyle = ft.color;
-            ctx.fillText(ft.text, ft.x * w, ft.y * h);
+            ctx.fillText(ft.text, 0, 0);
             ctx.restore();
           }
 

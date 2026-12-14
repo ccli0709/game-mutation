@@ -14,7 +14,23 @@ import {
 } from './rules.ts';
 import type { EnemyEntity, EquippedGear } from './schemas.ts';
 
-const emptyGear: EquippedGear = { weapon: null, armor: null, relic: null };
+const emptyGear: EquippedGear = {
+  weapon: null,
+  armor: null,
+  relic: null,
+  hat: null,
+  cape: null,
+  shoes: null,
+};
+
+const baseSlotLevels = {
+  weapon: 1,
+  armor: 1,
+  relic: 1,
+  hat: 1,
+  cape: 1,
+  shoes: 1,
+};
 
 describe('core rules: synergies & chimera', () => {
   it('activates family synergy at 2, 4, and 6 parts', () => {
@@ -60,7 +76,7 @@ describe('core rules: paper-doll × mutation override', () => {
   it('hides weapon visual when crab claw is equipped while keeping weapon stats', () => {
     const loadout = createStarterLoadout();
     const weapon = rollEquipItem(3, () => 0.5, 'weapon');
-    const gear: EquippedGear = { weapon, armor: null, relic: null };
+    const gear: EquippedGear = { ...emptyGear, weapon };
 
     const statsBefore = computeTotalStats(loadout, gear, 1);
     const statsNoWeapon = computeTotalStats(loadout, emptyGear, 1);
@@ -90,6 +106,9 @@ describe('core rules: paper-doll × mutation override', () => {
       weapon: rollEquipItem(1, () => 0.2, 'weapon'),
       armor: rollEquipItem(1, () => 0.2, 'armor'),
       relic: rollEquipItem(1, () => 0.2, 'relic'),
+      hat: rollEquipItem(1, () => 0.2, 'hat'),
+      cape: rollEquipItem(1, () => 0.2, 'cape'),
+      shoes: rollEquipItem(1, () => 0.2, 'shoes'),
     };
     const appearance = resolveAppearance(loadout, gear);
     for (let i = 1; i < appearance.layers.length; i += 1) {
@@ -134,15 +153,15 @@ describe('core rules: slot upgrades & hybrid fusion', () => {
     const loadout = createStarterLoadout();
     loadout.arms = { geneId: 'carapace_arms', tier: 1, xp: 0, seed: 5 };
     const weapon = rollEquipItem(2, () => 0.5, 'weapon');
-    const gear: EquippedGear = { weapon, armor: null, relic: null };
+    const gear: EquippedGear = { ...emptyGear, weapon };
 
-    const lv1 = computeTotalStats(loadout, gear, 1, { weapon: 1, armor: 1, relic: 1 });
-    const lv11 = computeTotalStats(loadout, gear, 1, { weapon: 11, armor: 1, relic: 1 });
+    const lv1 = computeTotalStats(loadout, gear, 1, baseSlotLevels);
+    const lv11 = computeTotalStats(loadout, gear, 1, { ...baseSlotLevels, weapon: 11 });
     assert.ok(lv11.stats.atk > lv1.stats.atk);
     assert.ok(getSlotUpgradeCost(11) > getSlotUpgradeCost(1));
-    assert.equal(getEquipMilestoneGlow({ weapon: 10, armor: 1, relic: 1 }), '#4fd1ff');
-    assert.equal(getEquipMilestoneGlow({ weapon: 25, armor: 1, relic: 1 }), '#ffd43b');
-    assert.equal(getEquipMilestoneGlow({ weapon: 50, armor: 1, relic: 1 }), '#ff52e5');
+    assert.equal(getEquipMilestoneGlow({ ...baseSlotLevels, weapon: 10 }), '#4fd1ff');
+    assert.equal(getEquipMilestoneGlow({ ...baseSlotLevels, hat: 25 }), '#ffd43b');
+    assert.equal(getEquipMilestoneGlow({ ...baseSlotLevels, cape: 50 }), '#ff52e5');
   });
 
   it('detects eligible T2 families for crossbreed hybrid palette and applies +5% stats', () => {
@@ -164,7 +183,7 @@ describe('core rules: slot upgrades & hybrid fusion', () => {
       loadout,
       emptyGear,
       1,
-      { weapon: 1, armor: 1, relic: 1 },
+      baseSlotLevels,
       hybrid.id,
     );
     assert.ok(boosted.stats.atk > base.stats.atk);

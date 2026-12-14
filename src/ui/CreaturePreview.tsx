@@ -37,20 +37,19 @@ export function CreaturePreview({
       equipSlotLevels,
     );
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = true;
     ctx.drawImage(sprite, 0, 0, canvas.width, canvas.height);
   }, [mutations, equipped, flipX, activeHybridPaletteId, equipSlotLevels]);
 
   return (
     <canvas
       ref={ref}
-      width={64}
-      height={64}
+      width={192}
+      height={192}
       className={className}
       style={{
         width: size,
         height: size,
-        imageRendering: 'pixelated',
         display: 'block',
       }}
     />

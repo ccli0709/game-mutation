@@ -392,6 +392,122 @@ export function drawLayer(
       ellipse(ctx, x, y, 2.5, 2.5, layer.accent ?? '#fff3a1');
       break;
     }
+
+    // ───────── HATS (帽子) ─────────
+    case 'equip_cap': {
+      const c = layer.color ?? '#ff4f6e';
+      const acc = layer.accent ?? '#fffdf7';
+      // Backwards snapback cap!
+      ellipse(ctx, x, y, 11.5, 6.2, c);
+      rect(ctx, x - 14, y + 1.5, 10, 3.2, acc);
+      ellipse(ctx, x, y - 5.2, 2.2, 1.8, acc);
+      ellipse(ctx, x + 3, y - 2, 4.5, 2, 'rgba(255,255,255,0.45)');
+      break;
+    }
+    case 'equip_wizard_hat': {
+      const c = layer.color ?? '#7a3cff';
+      const acc = layer.accent ?? '#ffe94f';
+      // Brim
+      ellipse(ctx, x, y + 1.5, 14, 4, c);
+      // Bent pointy cone
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.moveTo(x - 9, y + 1);
+      ctx.quadraticCurveTo(x - 2, y - 16, x - 10, y - 14);
+      ctx.quadraticCurveTo(x + 2, y - 11, x + 9, y + 1);
+      ctx.closePath();
+      ctx.fill();
+      // Gold band & star
+      rect(ctx, x - 7.5, y - 2, 15, 2.6, acc);
+      ellipse(ctx, x - 1, y - 7, 2.2, 2.2, acc);
+      break;
+    }
+    case 'equip_viking': {
+      const c = layer.color ?? '#9ee6ff';
+      const acc = layer.accent ?? '#fff4de';
+      // Horns
+      capsule(ctx, x - 10, y - 1, x - 16, y - 8, 2.5, acc);
+      capsule(ctx, x + 10, y - 1, x + 16, y - 8, 2.5, acc);
+      ellipse(ctx, x, y + 1, 11.5, 6, c);
+      rect(ctx, x - 12, y + 1, 24, 3, '#ffd84f');
+      break;
+    }
+
+    // ───────── CAPES / WINGS (披風/翅膀) ─────────
+    case 'equip_hero_wings': {
+      const c = layer.color ?? '#fffdf7';
+      const acc = layer.accent ?? '#ffe94f';
+      for (const side of [-1, 1]) {
+        ellipse(ctx, x + side * 14, y - 6, 8, 4.5, c);
+        ellipse(ctx, x + side * 16, y - 1, 6.5, 3.8, c);
+        ellipse(ctx, x + side * 13, y + 4, 4.8, 3, acc);
+      }
+      break;
+    }
+    case 'equip_bat_cape': {
+      const c = layer.color ?? '#4f248c';
+      const acc = layer.accent ?? '#ff4fa3';
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.moveTo(x - 16, y - 7);
+      ctx.lineTo(x + 16, y - 7);
+      ctx.lineTo(x + 19, y + 12);
+      ctx.lineTo(x + 8, y + 7);
+      ctx.lineTo(x, y + 13);
+      ctx.lineTo(x - 8, y + 7);
+      ctx.lineTo(x - 19, y + 12);
+      ctx.closePath();
+      ctx.fill();
+      rect(ctx, x - 13, y - 7, 26, 3.5, acc);
+      break;
+    }
+    case 'equip_jetpack': {
+      const c = layer.color ?? '#ff6e40';
+      const acc = layer.accent ?? '#42f5d1';
+      for (const side of [-1, 1]) {
+        rect(ctx, x + side * 11 - 4, y - 8, 8, 14, c);
+        ellipse(ctx, x + side * 11, y - 8, 4, 2.8, acc);
+        // Cute thruster flame!
+        ellipse(ctx, x + side * 11, y + 9, 3.2, 4.5, '#ffe94f');
+        ellipse(ctx, x + side * 11, y + 9, 1.8, 2.6, '#ffffff');
+      }
+      break;
+    }
+
+    // ───────── SHOES (鞋子) ─────────
+    case 'equip_sneakers': {
+      const c = layer.color ?? '#ff3b5c';
+      const acc = layer.accent ?? '#fffdf7';
+      for (const side of [-1, 1]) {
+        const sx = x + side * 6.5;
+        ellipse(ctx, sx + side * 1.2, y + 1, 5.2, 3.2, c);
+        rect(ctx, sx - 4.2, y + 2, 10, 2.2, acc);
+      }
+      break;
+    }
+    case 'equip_boots': {
+      const c = layer.color ?? '#7cc7ff';
+      const acc = layer.accent ?? '#ffe94f';
+      for (const side of [-1, 1]) {
+        const sx = x + side * 6.5;
+        rect(ctx, sx - 4, y - 3.5, 8, 6.5, c);
+        ellipse(ctx, sx + side * 1.5, y + 2, 5.2, 2.8, c);
+        rect(ctx, sx - 4.5, y - 3.5, 9, 2, acc);
+      }
+      break;
+    }
+    case 'equip_slippers': {
+      const c = layer.color ?? '#a6ff00';
+      const acc = layer.accent ?? '#ff4fa3';
+      for (const side of [-1, 1]) {
+        const sx = x + side * 7;
+        ellipse(ctx, sx, y + 1, 5.8, 3.6, c);
+        // Little cute monster claws!
+        ellipse(ctx, sx + side * 4.5, y + 1.2, 1.4, 1.4, acc);
+        ellipse(ctx, sx + side * 3.5, y - 1, 1.3, 1.3, acc);
+      }
+      break;
+    }
     default:
       break;
   }

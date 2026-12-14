@@ -6,10 +6,20 @@ import type {
   ResolvedAppearance,
 } from '../core/schemas.ts';
 import { drawLayer } from './drawParts.ts';
-import { applyAutoOutline, applySkinPattern } from './pixelUtils.ts';
+import { applySkinPattern, buildSilhouetteMask } from './pixelUtils.ts';
 
-export const SPRITE_SIZE = 64;
-const EMPTY_GEAR: EquippedGear = { weapon: null, armor: null, relic: null };
+// High-res vinyl sticker sprite buffer (3x logical 64x64 rig coordinates!)
+export const SPRITE_SIZE = 192;
+const LOGICAL_SIZE = 64;
+const SCALE = SPRITE_SIZE / LOGICAL_SIZE;
+const EMPTY_GEAR: EquippedGear = {
+  weapon: null,
+  armor: null,
+  relic: null,
+  hat: null,
+  cape: null,
+  shoes: null,
+};
 
 const spriteCache = new Map<string, HTMLCanvasElement>();
 
@@ -17,7 +27,7 @@ function getAppearanceKey(app: ResolvedAppearance, flipX: boolean): string {
   const layerKey = app.layers
     .map((l) => `${l.drawKind}:${l.tier}:${l.seed}:${l.color ?? ''}`)
     .join('|');
-  return `${flipX ? 'L' : 'R'}|${app.palette.base}|${app.skinPattern}|${layerKey}`;
+  return `v2|${flipX ? 'L' : 'R'}|${app.palette.base}|${app.skinPattern}|${layerKey}`;
 }
 
 export function renderAppearanceToCanvas(
@@ -28,30 +38,49 @@ export function renderAppearanceToCanvas(
   const cached = spriteCache.get(key);
   if (cached) return cached;
 
+  // 1. Draw crisp vector body parts onto an inner buffer (slightly padded inside 192x192 for die-cut border!)
+  const body = document.createElement('canvas');
+  body.width = SPRITE_SIZE;
+  body.height = SPRITE_SIZE;
+  const bctx = body.getContext('2d');
+  if (!bctx) return body;
+
+  bctx.save();
+  if (flipX) {
+    bctx.translate(SPRITE_SIZE, 0);
+    bctx.scale(-1, 1);
+  }
+  // Inset slightly so thick white die-cut sticker border never clips at canvas edges
+  bctx.translate(SPRITE_SIZE * 0.08, SPRITE_SIZE * 0.08);
+  bctx.scale(SCALE * 0.84, SCALE * 0.84);
+
+  for (const layer of app.layers) {
+    drawLayer(bctx, layer, app.palette);
+  }
+
+  // Halftone & vinyl skin texture masked strictly inside the creature silhouette
+  const skinSeed = app.layers.reduce((acc, l) => acc + l.seed, 0);
+  applySkinPattern(bctx, LOGICAL_SIZE, LOGICAL_SIZE, app.skinPattern, app.palette, skinSeed);
+  bctx.restore();
+
+  // 2. Build Die-Cut Vinyl Sticker layers:
+  //    dropShadow -> white die-cut border -> bold comic ink outline -> glossy creature body!
+  const inkColor = '#1c1229';
+  const blackOutline = buildSilhouetteMask(body, 4.2, inkColor);
+  const whiteSticker = buildSilhouetteMask(body, 10.5, '#fffdf7');
+  const dropShadow = buildSilhouetteMask(body, 10.5, 'rgba(28, 18, 41, 0.28)');
+
   const canvas = document.createElement('canvas');
   canvas.width = SPRITE_SIZE;
   canvas.height = SPRITE_SIZE;
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
 
-  ctx.imageSmoothingEnabled = false;
-  ctx.save();
-  if (flipX) {
-    ctx.translate(SPRITE_SIZE, 0);
-    ctx.scale(-1, 1);
-  }
-
-  for (const layer of app.layers) {
-    drawLayer(ctx, layer, app.palette);
-  }
-
-  // Texture overlay masked strictly onto the sprite pixels
-  const skinSeed = app.layers.reduce((acc, l) => acc + l.seed, 0);
-  applySkinPattern(ctx, SPRITE_SIZE, SPRITE_SIZE, app.skinPattern, app.palette, skinSeed);
-
-  // Cohesive 1px dark silhouette border
-  applyAutoOutline(ctx, SPRITE_SIZE, SPRITE_SIZE, app.palette.outline);
-  ctx.restore();
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(dropShadow, 3, 5);
+  ctx.drawImage(whiteSticker, 0, 0);
+  ctx.drawImage(blackOutline, 0, 0);
+  ctx.drawImage(body, 0, 0);
 
   if (spriteCache.size > 160) {
     const firstKey = spriteCache.keys().next().value;
@@ -74,7 +103,7 @@ export function getCreatureSprite(
 }
 
 /**
- * Generates a shareable PNG monster card with stats, name, and pixel portrait!
+ * Generates a shareable vinyl-sticker-style PNG monster card!
  */
 export function exportCreatureCardDataUrl(
   mutations: MutationLoadout,
@@ -101,48 +130,68 @@ export function exportCreatureCardDataUrl(
     options.equipSlotLevels ?? DEFAULT_SLOT_LEVELS,
   );
 
-  // Vibrant gradient card backdrop
-  const grad = ctx.createLinearGradient(0, 0, 0, card.height);
-  grad.addColorStop(0, '#2b194f');
-  grad.addColorStop(1, '#140c29');
-  ctx.fillStyle = grad;
+  // Pop-art cream & sunburst card backdrop
+  ctx.fillStyle = '#fff6e3';
   ctx.fillRect(0, 0, card.width, card.height);
 
-  // Inner bright frame
-  ctx.strokeStyle = appearance.palette.accent;
-  ctx.lineWidth = 8;
-  ctx.strokeRect(16, 16, card.width - 32, card.height - 32);
+  // Diagonal comic rays
+  ctx.save();
+  ctx.translate(240, 265);
+  for (let i = 0; i < 16; i += 1) {
+    ctx.rotate(Math.PI / 8);
+    ctx.fillStyle = i % 2 === 0 ? `${appearance.palette.base}26` : 'rgba(255,212,59,0.16)';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-40, -400);
+    ctx.lineTo(40, -400);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
 
-  // Title
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 30px sans-serif';
+  // Chunky comic border
+  ctx.strokeStyle = '#1c1229';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(18, 18, card.width - 36, card.height - 36);
+
+  // Header ribbon
+  ctx.fillStyle = '#1c1229';
+  ctx.fillRect(64, 44, 358, 54);
+  ctx.fillStyle = '#ff5eb8';
+  ctx.fillRect(58, 38, 358, 54);
+  ctx.strokeStyle = '#1c1229';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(58, 38, 358, 54);
+
+  ctx.fillStyle = '#fffdf7';
+  ctx.font = '900 26px system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('突變小怪物圖鑑卡', card.width / 2, 72);
+  ctx.fillText('突變小怪物｜限定貼紙', card.width / 2 - 3, 74);
 
-  // Aura glow behind sprite
-  const rad = ctx.createRadialGradient(240, 270, 20, 240, 270, 150);
-  rad.addColorStop(0, `${appearance.palette.accent}66`);
-  rad.addColorStop(1, 'transparent');
-  ctx.fillStyle = rad;
-  ctx.fillRect(60, 110, 360, 320);
+  // Sticker portrait
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(sprite, 74, 110, 332, 332);
 
-  // Crisp pixel portrait
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(sprite, 88, 120, 304, 304);
+  // Power badge
+  ctx.fillStyle = '#1c1229';
+  ctx.fillRect(108, 456, 272, 48);
+  ctx.fillStyle = '#ffd84f';
+  ctx.fillRect(102, 450, 272, 48);
+  ctx.strokeStyle = '#1c1229';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(102, 450, 272, 48);
+  ctx.fillStyle = '#1c1229';
+  ctx.font = '900 26px system-ui, sans-serif';
+  ctx.fillText(`戰力 ${options.power.toLocaleString()}`, card.width / 2 - 2, 483);
 
-  // Stats pill
-  ctx.fillStyle = '#ffe94f';
-  ctx.font = 'bold 28px sans-serif';
-  ctx.fillText(`戰力 ${options.power.toLocaleString()}`, card.width / 2, 468);
-
-  ctx.fillStyle = '#d7c8ff';
-  ctx.font = 'bold 20px sans-serif';
-  ctx.fillText(`最高進度：第 ${options.stage} 關`, card.width / 2, 504);
+  ctx.fillStyle = '#1c1229';
+  ctx.font = '800 18px system-ui, sans-serif';
+  ctx.fillText(`最高進度：第 ${options.stage} 關`, card.width / 2, 528);
 
   if (options.synergyNames.length > 0) {
-    ctx.fillStyle = appearance.palette.base;
-    ctx.font = '18px sans-serif';
-    ctx.fillText(options.synergyNames.slice(0, 3).join(' · '), card.width / 2, 542);
+    ctx.fillStyle = '#5a3a8a';
+    ctx.font = '800 16px system-ui, sans-serif';
+    ctx.fillText(options.synergyNames.slice(0, 3).join(' · '), card.width / 2, 558);
   }
 
   return card.toDataURL('image/png');

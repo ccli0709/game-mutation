@@ -5,6 +5,15 @@ import { computeTotalStats } from '../core/rules.ts';
 import { calcEnemyHit, calcKillRewards, calcOfflineRewards, calcPlayerHit } from './combat.ts';
 import { spawnEnemy } from './enemies.ts';
 
+const emptyGear = {
+  weapon: null,
+  armor: null,
+  relic: null,
+  hat: null,
+  cape: null,
+  shoes: null,
+};
+
 describe('engine: enemies & combat', () => {
   it('scales boss stats significantly above normal mobs', () => {
     const mob = spawnEnemy(2, 3, false, () => 0.3);
@@ -15,7 +24,7 @@ describe('engine: enemies & combat', () => {
   });
 
   it('computes critical hits, lifesteal, and thorns deterministically', () => {
-    const { stats } = computeTotalStats(createStarterLoadout(), { weapon: null, armor: null, relic: null }, 1);
+    const { stats } = computeTotalStats(createStarterLoadout(), emptyGear, 1);
     stats.crit = 1;
     stats.critDmg = 2;
     stats.lifesteal = 0.25;
@@ -46,7 +55,7 @@ describe('engine: enemies & combat', () => {
   });
 
   it('grants DNA on boss kill', () => {
-    const { stats } = computeTotalStats(createStarterLoadout(), { weapon: null, armor: null, relic: null }, 1);
+    const { stats } = computeTotalStats(createStarterLoadout(), emptyGear, 1);
     const boss = spawnEnemy(3, 5, true, () => 0.2);
     const rewards = calcKillRewards(boss, stats, () => 0.1);
     assert.ok(rewards.dna >= 10);

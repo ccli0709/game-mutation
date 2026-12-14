@@ -18,7 +18,9 @@ export function px(
   size = 1,
 ): void {
   ctx.fillStyle = color;
-  ctx.fillRect(Math.round(x), Math.round(y), size, size);
+  ctx.beginPath();
+  ctx.arc(x + size * 0.5, y + size * 0.5, Math.max(0.55, size * 0.56), 0, Math.PI * 2);
+  ctx.fill();
 }
 
 export function rect(
@@ -30,7 +32,14 @@ export function rect(
   color: string,
 ): void {
   ctx.fillStyle = color;
-  ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+  const r = Math.min(Math.abs(w), Math.abs(h)) * 0.35;
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, r);
+  } else {
+    ctx.rect(x, y, w, h);
+  }
+  ctx.fill();
 }
 
 export function ellipse(
@@ -42,21 +51,14 @@ export function ellipse(
   color: string,
 ): void {
   ctx.fillStyle = color;
-  const x0 = Math.floor(cx - rx);
-  const x1 = Math.ceil(cx + rx);
-  const y0 = Math.floor(cy - ry);
-  const y1 = Math.ceil(cy + ry);
-  for (let y = y0; y <= y1; y += 1) {
-    for (let x = x0; x <= x1; x += 1) {
-      const dx = (x - cx) / Math.max(0.5, rx);
-      const dy = (y - cy) / Math.max(0.5, ry);
-      if (dx * dx + dy * dy <= 1.0) {
-        ctx.fillRect(x, y, 1, 1);
-      }
-    }
-  }
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, Math.max(0.4, rx), Math.max(0.4, ry), 0, 0, Math.PI * 2);
+  ctx.fill();
 }
 
+/**
+ * Glossy Vinyl Toy shaded blob: deep base shadow, saturated body, and crisp jelly highlight.
+ */
 export function shadedBlob(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -66,8 +68,15 @@ export function shadedBlob(
   pal: PaletteRamp,
 ): void {
   ellipse(ctx, cx, cy, rx, ry, pal.shadow);
-  ellipse(ctx, cx, cy - 0.8, rx * 0.9, ry * 0.88, pal.base);
-  ellipse(ctx, cx - rx * 0.28, cy - ry * 0.3, Math.max(1.2, rx * 0.42), Math.max(1, ry * 0.36), pal.highlight);
+  ellipse(ctx, cx - rx * 0.04, cy - ry * 0.08, rx * 0.92, ry * 0.88, pal.base);
+  // Crisp vinyl toy specular highlight
+  ctx.save();
+  ctx.translate(cx - rx * 0.28, cy - ry * 0.34);
+  ctx.rotate(-0.45);
+  ellipse(ctx, 0, 0, Math.max(1.2, rx * 0.36), Math.max(0.8, ry * 0.2), pal.highlight);
+  ctx.restore();
+  // Tiny bright sparkle dot
+  ellipse(ctx, cx - rx * 0.52, cy - ry * 0.14, Math.max(0.6, rx * 0.1), Math.max(0.6, ry * 0.1), '#ffffff');
 }
 
 export function capsule(
@@ -79,11 +88,13 @@ export function capsule(
   r: number,
   color: string,
 ): void {
-  const steps = Math.max(1, Math.ceil(Math.hypot(x2 - x1, y2 - y1) * 1.4));
-  for (let i = 0; i <= steps; i += 1) {
-    const t = i / steps;
-    ellipse(ctx, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, r, r, color);
-  }
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1, r * 2);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
 }
 
 export function cuteEye(
@@ -91,14 +102,19 @@ export function cuteEye(
   x: number,
   y: number,
   r: number,
-  irisColor = '#1e112e',
+  irisColor = '#1c1229',
   glintColor = '#ffffff',
 ): void {
-  ellipse(ctx, x, y, r, r + 0.3, glintColor);
-  ellipse(ctx, x + 0.3, y + 0.2, Math.max(0.8, r * 0.68), Math.max(0.8, r * 0.72), irisColor);
-  px(ctx, x - Math.max(0.5, r * 0.3), y - Math.max(0.5, r * 0.3), glintColor, 1);
+  ellipse(ctx, x, y, r, r * 1.08, '#1c1229');
+  ellipse(ctx, x, y, r * 0.84, r * 0.92, glintColor);
+  ellipse(ctx, x + r * 0.08, y + r * 0.06, Math.max(0.8, r * 0.58), Math.max(0.8, r * 0.64), irisColor);
+  ellipse(ctx, x - r * 0.26, y - r * 0.28, Math.max(0.55, r * 0.28), Math.max(0.55, r * 0.28), '#ffffff');
+  ellipse(ctx, x + r * 0.28, y + r * 0.26, Math.max(0.35, r * 0.14), Math.max(0.35, r * 0.14), '#ffffff');
 }
 
+/**
+ * Comic halftone / vinyl pattern overlays masked cleanly onto the character silhouette.
+ */
 export function applySkinPattern(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -107,93 +123,106 @@ export function applySkinPattern(
   pal: PaletteRamp,
   seed: number,
 ): void {
-  if (pattern === 'smooth') return;
   const rng = mulberry32(seed + 913);
   ctx.save();
   ctx.globalCompositeOperation = 'source-atop';
 
+  // Universal subtle comic halftone shadow band on bottom-right!
+  ctx.fillStyle = 'rgba(28, 18, 41, 0.16)';
+  for (let y = h * 0.52; y < h; y += 3.2) {
+    for (let x = 8; x < w - 8; x += 3.2) {
+      const offsetX = Math.floor(y / 3.2) % 2 === 0 ? 0 : 1.6;
+      const dist = (y - h * 0.52) / (h * 0.48);
+      if (dist > 0) {
+        ctx.beginPath();
+        ctx.arc(x + offsetX, y, Math.min(1.15, dist * 1.4), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
   if (pattern === 'shell') {
-    for (let i = 0; i < 16; i += 1) {
-      const sx = 14 + rng() * (w - 28);
-      const sy = 14 + rng() * (h - 24);
-      ellipse(ctx, sx, sy, 1.3, 1, rng() > 0.5 ? pal.accent : pal.highlight);
+    for (let i = 0; i < 14; i += 1) {
+      const sx = 12 + rng() * (w - 24);
+      const sy = 12 + rng() * (h - 22);
+      ellipse(ctx, sx, sy, 1.5, 1.1, rng() > 0.5 ? pal.accent : pal.highlight);
     }
   } else if (pattern === 'slime') {
-    for (let i = 0; i < 18; i += 1) {
-      const sx = 16 + rng() * (w - 32);
-      const sy = 16 + rng() * (h - 24);
-      px(ctx, sx, sy, pal.highlight, rng() > 0.7 ? 2 : 1);
+    for (let i = 0; i < 12; i += 1) {
+      const sx = 14 + rng() * (w - 28);
+      const sy = 14 + rng() * (h - 22);
+      ellipse(ctx, sx, sy, 1.2 + rng() * 1.1, 0.9 + rng() * 0.8, 'rgba(255,255,255,0.55)');
     }
   } else if (pattern === 'ribs') {
-    for (let y = 24; y < h - 14; y += 5) {
-      rect(ctx, 20, y, 24, 1, pal.shadow);
+    ctx.strokeStyle = 'rgba(28,18,41,0.18)';
+    ctx.lineWidth = 1.2;
+    for (let y = 22; y < h - 12; y += 5) {
+      ctx.beginPath();
+      ctx.moveTo(18, y);
+      ctx.quadraticCurveTo(32, y + 2, 46, y);
+      ctx.stroke();
     }
   } else if (pattern === 'cosmic') {
-    for (let i = 0; i < 20; i += 1) {
-      const sx = 14 + rng() * (w - 28);
-      const sy = 12 + rng() * (h - 20);
-      px(ctx, sx, sy, rng() > 0.45 ? pal.accent : '#ffffff', 1);
+    for (let i = 0; i < 16; i += 1) {
+      const sx = 12 + rng() * (w - 24);
+      const sy = 10 + rng() * (h - 20);
+      ellipse(ctx, sx, sy, 0.9 + rng() * 0.6, 0.9 + rng() * 0.6, rng() > 0.45 ? pal.accent : '#ffffff');
     }
   } else if (pattern === 'lava') {
-    for (let i = 0; i < 8; i += 1) {
+    ctx.strokeStyle = pal.accent;
+    ctx.lineWidth = 1.1;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 6; i += 1) {
       let lx = 18 + rng() * 28;
-      let ly = 20 + rng() * 26;
-      for (let s = 0; s < 5; s += 1) {
-        px(ctx, lx, ly, s === 0 ? '#ffffff' : pal.accent, 1);
-        lx += Math.round((rng() - 0.5) * 3);
-        ly += Math.round((rng() - 0.3) * 3);
+      let ly = 20 + rng() * 24;
+      ctx.beginPath();
+      ctx.moveTo(lx, ly);
+      for (let s = 0; s < 3; s += 1) {
+        lx += (rng() - 0.5) * 6;
+        ly += (rng() - 0.3) * 5;
+        ctx.lineTo(lx, ly);
       }
+      ctx.stroke();
     }
   }
 
   ctx.restore();
 }
 
-function parseHex(hex: string): [number, number, number] {
-  const clean = hex.replace('#', '');
-  const full =
-    clean.length === 3
-      ? clean
-          .split('')
-          .map((c) => c + c)
-          .join('')
-      : clean;
-  const n = parseInt(full, 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
 /**
- * 4-neighbor auto-outline pass: makes ANY procedural combination of body parts
- * fuse together into a crisp, cohesive chibi pixel sprite!
+ * Generates a solid-color dilated silhouette mask from a source canvas using radial stamping.
+ * Fast, GPU-friendly, and produces buttery-smooth vinyl sticker borders!
  */
-export function applyAutoOutline(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  outlineHex: string,
-): void {
-  const img = ctx.getImageData(0, 0, w, h);
-  const src = new Uint8ClampedArray(img.data);
-  const out = img.data;
-  const [or, og, ob] = parseHex(outlineHex);
+export function buildSilhouetteMask(
+  src: HTMLCanvasElement,
+  expandPx: number,
+  fillColor: string,
+): HTMLCanvasElement {
+  const w = src.width;
+  const h = src.height;
+  const mask = document.createElement('canvas');
+  mask.width = w;
+  mask.height = h;
+  const mctx = mask.getContext('2d');
+  if (!mctx) return mask;
 
-  const isOpaque = (x: number, y: number): boolean => {
-    if (x < 0 || y < 0 || x >= w || y >= h) return false;
-    return src[(y * w + x) * 4 + 3] > 20;
-  };
+  // First tint source into a solid silhouette helper
+  const solid = document.createElement('canvas');
+  solid.width = w;
+  solid.height = h;
+  const sctx = solid.getContext('2d');
+  if (!sctx) return mask;
+  sctx.drawImage(src, 0, 0);
+  sctx.globalCompositeOperation = 'source-in';
+  sctx.fillStyle = fillColor;
+  sctx.fillRect(0, 0, w, h);
 
-  for (let y = 0; y < h; y += 1) {
-    for (let x = 0; x < w; x += 1) {
-      const idx = (y * w + x) * 4;
-      if (src[idx + 3] > 20) continue;
-      if (isOpaque(x - 1, y) || isOpaque(x + 1, y) || isOpaque(x, y - 1) || isOpaque(x, y + 1)) {
-        out[idx] = or;
-        out[idx + 1] = og;
-        out[idx + 2] = ob;
-        out[idx + 3] = 255;
-      }
-    }
+  // Stamp around circle for smooth thick comic/sticker border
+  const steps = Math.max(12, Math.round(expandPx * 2.5));
+  for (let i = 0; i < steps; i += 1) {
+    const a = (i / steps) * Math.PI * 2;
+    mctx.drawImage(solid, Math.cos(a) * expandPx, Math.sin(a) * expandPx);
   }
-
-  ctx.putImageData(img, 0, 0);
+  mctx.drawImage(solid, 0, 0);
+  return mask;
 }
