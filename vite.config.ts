@@ -43,6 +43,7 @@ function devCatalogWritebackPlugin(): Plugin {
 }
 
 export default defineConfig({
+  base: './',
   plugins: [react(), devCatalogWritebackPlugin()],
   build: {
     target: 'es2022',
