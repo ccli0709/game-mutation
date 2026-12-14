@@ -1,7 +1,18 @@
+import { EyeOff, Shirt } from 'lucide-react';
 import { useEffect, useRef } from 'react';
+import type { EquippedGear } from '../core/schemas.ts';
 import { getStageTheme } from '../engine/enemies.ts';
 import { getCreatureSprite } from '../renderer/creatureCache.ts';
 import { useGameStore } from '../store/gameStore.ts';
+
+const EMPTY_GEAR: EquippedGear = {
+  weapon: null,
+  armor: null,
+  relic: null,
+  hat: null,
+  cape: null,
+  shoes: null,
+};
 
 interface PixelParticle {
   x: number;
@@ -83,6 +94,7 @@ export function BattleStage() {
   const playerHp = useGameStore((s) => s.playerHp);
   const playerMaxHp = useGameStore((s) => s.playerMaxHp);
   const lastBanner = useGameStore((s) => s.lastBanner);
+  const toggleShowEquipVisual = useGameStore((s) => s.toggleShowEquipVisual);
   const theme = getStageTheme(save.stage);
 
   useEffect(() => {
@@ -197,10 +209,10 @@ export function BattleStage() {
             ctx.stroke();
           }
 
-          // Prepare sprites
+          // Prepare sprites (respect showEquipVisual toggle without affecting stats!)
           const { canvas: pSprite, appearance: pApp } = getCreatureSprite(
             st.save.mutations,
-            st.save.equipped,
+            st.save.showEquipVisual ? st.save.equipped : EMPTY_GEAR,
             false,
             st.save.activeHybridPaletteId,
             st.save.equipSlotLevels,
@@ -483,6 +495,17 @@ export function BattleStage() {
           {save.stage}-{save.wave}
         </span>
       </div>
+
+      <button
+        type="button"
+        className={`stage-equip-toggle ${save.showEquipVisual ? 'on' : 'off'}`}
+        onClick={toggleShowEquipVisual}
+        aria-label={save.showEquipVisual ? '隱藏裝備外觀' : '顯示裝備外觀'}
+        title={save.showEquipVisual ? '點擊隱藏裝備外觀（屬性保留）' : '點擊顯示裝備外觀'}
+      >
+        {save.showEquipVisual ? <Shirt size={13} /> : <EyeOff size={13} />}
+        <span>{save.showEquipVisual ? '裝備開' : '裝備關'}</span>
+      </button>
 
       {lastBanner && <div className="stage-banner">{lastBanner}</div>}
 

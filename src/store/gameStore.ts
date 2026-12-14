@@ -79,6 +79,7 @@ function createInitialSave(): GameSaveData {
     level: 1,
     xp: 0,
     autoBoss: false,
+    showEquipVisual: true,
     soundEnabled: true,
     vibrateEnabled: true,
     kills: 0,
@@ -132,6 +133,7 @@ interface GameStoreState {
   tick: (dt: number) => void;
   challengeBoss: () => void;
   toggleAutoBoss: () => void;
+  toggleShowEquipVisual: () => void;
   toggleSound: () => void;
   toggleVibrate: () => void;
   selectDevourChoice: (choice: DevourChoice) => void;
@@ -294,6 +296,14 @@ export const useGameStore = create<GameStoreState>((setState, getState) => ({
 
   toggleAutoBoss: () => {
     setState((st) => ({ save: { ...st.save, autoBoss: !st.save.autoBoss } }));
+    getState().scheduleSave();
+  },
+
+  toggleShowEquipVisual: () => {
+    setState((st) => ({
+      save: { ...st.save, showEquipVisual: !st.save.showEquipVisual },
+      lastBanner: !st.save.showEquipVisual ? '已顯示裝備外觀' : '已隱藏裝備外觀（屬性保留）',
+    }));
     getState().scheduleSave();
   },
 

@@ -114,6 +114,33 @@ button:active:not(:disabled) {
   color: #ff2e88;
 }
 
+.stage-equip-toggle {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 900;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 2px solid var(--ink);
+  box-shadow: 2px 2px 0 var(--ink);
+  color: var(--ink);
+  background: #fffdf8;
+  z-index: 5;
+}
+
+.stage-equip-toggle.on {
+  background: #80ffcc;
+}
+
+.stage-equip-toggle.off {
+  background: #e9e0f5;
+  color: var(--muted);
+}
+
 .stage-banner {
   position: absolute;
   top: 44px;

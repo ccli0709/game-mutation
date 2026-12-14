@@ -254,6 +254,7 @@ export const GameSaveDataSchema = z.object({
   level: z.number().int().min(1).default(1),
   xp: z.number().min(0).default(0),
   autoBoss: z.boolean().default(false),
+  showEquipVisual: z.boolean().default(true),
   soundEnabled: z.boolean().default(true),
   vibrateEnabled: z.boolean().default(true),
   kills: z.number().int().min(0).default(0),
