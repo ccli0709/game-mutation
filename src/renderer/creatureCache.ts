@@ -2,6 +2,7 @@ import { DEFAULT_SLOT_LEVELS, resolveAppearance } from '../core/rules.ts';
 import type {
   EquipSlotLevels,
   EquippedGear,
+  EyeVariant,
   MutationLoadout,
   ResolvedAppearance,
 } from '../core/schemas.ts';
@@ -25,25 +26,22 @@ const spriteCache = new Map<string, HTMLCanvasElement>();
 
 function getAppearanceKey(app: ResolvedAppearance, flipX: boolean): string {
   const layerKey = app.layers
-    .map((l) => `${l.drawKind}:${l.tier}:${l.seed}:${l.color ?? ''}`)
+    .map((l) => `${l.drawKind}:${l.tier}:${l.seed}:${l.color ?? ''}:${l.translucent ? 't' : 's'}`)
     .join('|');
-  return `v2|${flipX ? 'L' : 'R'}|${app.palette.base}|${app.skinPattern}|${layerKey}`;
+  return `v4|${flipX ? 'L' : 'R'}|${app.eyeVariant}|${app.translucentBody ? 'T' : 'S'}|${app.palette.base}|${app.skinPattern}|${layerKey}`;
 }
 
-export function renderAppearanceToCanvas(
+function drawLayersToBuffer(
+  layers: ResolvedAppearance['layers'],
   app: ResolvedAppearance,
-  flipX = false,
+  flipX: boolean,
+  withSkinPattern: boolean,
 ): HTMLCanvasElement {
-  const key = getAppearanceKey(app, flipX);
-  const cached = spriteCache.get(key);
-  if (cached) return cached;
-
-  // 1. Draw crisp vector body parts onto an inner buffer (slightly padded inside 192x192 for die-cut border!)
-  const body = document.createElement('canvas');
-  body.width = SPRITE_SIZE;
-  body.height = SPRITE_SIZE;
-  const bctx = body.getContext('2d');
-  if (!bctx) return body;
+  const buf = document.createElement('canvas');
+  buf.width = SPRITE_SIZE;
+  buf.height = SPRITE_SIZE;
+  const bctx = buf.getContext('2d');
+  if (!bctx) return buf;
 
   bctx.save();
   if (flipX) {
@@ -54,33 +52,83 @@ export function renderAppearanceToCanvas(
   bctx.translate(SPRITE_SIZE * 0.08, SPRITE_SIZE * 0.08);
   bctx.scale(SCALE * 0.84, SCALE * 0.84);
 
-  for (const layer of app.layers) {
+  for (const layer of layers) {
     drawLayer(bctx, layer, app.palette);
   }
 
-  // Halftone & vinyl skin texture masked strictly inside the creature silhouette
-  const skinSeed = app.layers.reduce((acc, l) => acc + l.seed, 0);
-  applySkinPattern(bctx, LOGICAL_SIZE, LOGICAL_SIZE, app.skinPattern, app.palette, skinSeed);
+  if (withSkinPattern && layers.length > 0) {
+    const skinSeed = app.layers.reduce((acc, l) => acc + l.seed, 0);
+    applySkinPattern(bctx, LOGICAL_SIZE, LOGICAL_SIZE, app.skinPattern, app.palette, skinSeed);
+  }
   bctx.restore();
+  return buf;
+}
 
-  // 2. Build Die-Cut Vinyl Sticker layers:
-  //    dropShadow -> white die-cut border -> bold comic ink outline -> glossy creature body!
-  const inkColor = '#1c1229';
-  const blackOutline = buildSilhouetteMask(body, 4.2, inkColor);
-  const whiteSticker = buildSilhouetteMask(body, 10.5, '#fffdf7');
-  const dropShadow = buildSilhouetteMask(body, 10.5, 'rgba(28, 18, 41, 0.28)');
+export function renderAppearanceToCanvas(
+  app: ResolvedAppearance,
+  flipX = false,
+): HTMLCanvasElement {
+  const key = getAppearanceKey(app, flipX);
+  const cached = spriteCache.get(key);
+  if (cached) return cached;
 
+  const translucentLayers = app.layers.filter((l) => l.translucent);
   const canvas = document.createElement('canvas');
   canvas.width = SPRITE_SIZE;
   canvas.height = SPRITE_SIZE;
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
 
+  const inkColor = '#1c1229';
   ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(dropShadow, 3, 5);
-  ctx.drawImage(whiteSticker, 0, 0);
-  ctx.drawImage(blackOutline, 0, 0);
-  ctx.drawImage(body, 0, 0);
+
+  if (translucentLayers.length === 0) {
+    // Fully opaque vinyl sticker pipeline
+    const body = drawLayersToBuffer(app.layers, app, flipX, true);
+    const blackOutline = buildSilhouetteMask(body, 4.2, inkColor);
+    const whiteSticker = buildSilhouetteMask(body, 10.5, '#fffdf7');
+    const dropShadow = buildSilhouetteMask(body, 10.5, 'rgba(28, 18, 41, 0.28)');
+
+    ctx.drawImage(dropShadow, 3, 5);
+    ctx.drawImage(whiteSticker, 0, 0);
+    ctx.drawImage(blackOutline, 0, 0);
+    ctx.drawImage(body, 0, 0);
+  } else {
+    // Transparent rim-lit body: keep interior 100% transparent (no sticker backing or halftone over glass!)
+    const opaqueBackLayers = app.layers.filter((l) => !l.translucent && l.zIndex < 55);
+    const opaqueFrontLayers = app.layers.filter((l) => !l.translucent && l.zIndex >= 55);
+
+    const opaqueBack = drawLayersToBuffer(opaqueBackLayers, app, flipX, true);
+    const opaqueFront = drawLayersToBuffer(opaqueFrontLayers, app, flipX, true);
+    const glassBody = drawLayersToBuffer(translucentLayers, app, flipX, false);
+
+    // Combine opaque layers strictly for die-cut sticker outline/shadow generation
+    const hasOpaque = opaqueBackLayers.length > 0 || opaqueFrontLayers.length > 0;
+    if (hasOpaque) {
+      const opaqueCombined = document.createElement('canvas');
+      opaqueCombined.width = SPRITE_SIZE;
+      opaqueCombined.height = SPRITE_SIZE;
+      const octx = opaqueCombined.getContext('2d');
+      if (octx) {
+        octx.drawImage(opaqueBack, 0, 0);
+        octx.drawImage(opaqueFront, 0, 0);
+      }
+      const blackOutline = buildSilhouetteMask(opaqueCombined, 4.2, inkColor);
+      const whiteSticker = buildSilhouetteMask(opaqueCombined, 10.5, '#fffdf7');
+      const dropShadow = buildSilhouetteMask(opaqueCombined, 10.5, 'rgba(28, 18, 41, 0.28)');
+
+      ctx.drawImage(dropShadow, 3, 5);
+      ctx.drawImage(whiteSticker, 0, 0);
+      ctx.drawImage(blackOutline, 0, 0);
+      ctx.drawImage(opaqueBack, 0, 0);
+    }
+
+    ctx.drawImage(glassBody, 0, 0);
+
+    if (opaqueFrontLayers.length > 0) {
+      ctx.drawImage(opaqueFront, 0, 0);
+    }
+  }
 
   if (spriteCache.size > 160) {
     const firstKey = spriteCache.keys().next().value;
@@ -96,8 +144,17 @@ export function getCreatureSprite(
   flipX = false,
   activeHybridPaletteId: string | null = null,
   equipSlotLevels: EquipSlotLevels = DEFAULT_SLOT_LEVELS,
+  eyeVariant: EyeVariant = 'round',
+  translucentBody = true,
 ): { canvas: HTMLCanvasElement; appearance: ResolvedAppearance } {
-  const appearance = resolveAppearance(mutations, equipped, activeHybridPaletteId, equipSlotLevels);
+  const appearance = resolveAppearance(
+    mutations,
+    equipped,
+    activeHybridPaletteId,
+    equipSlotLevels,
+    eyeVariant,
+    translucentBody,
+  );
   const canvas = renderAppearanceToCanvas(appearance, flipX);
   return { canvas, appearance };
 }

@@ -578,6 +578,64 @@ button:active:not(:disabled) {
   padding: 10px;
 }
 
+.equip-summary-box {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #2b1d45, #1c1229);
+  border: 2px solid var(--ink);
+  color: #fffdf7;
+}
+
+.equip-summary-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 800;
+  color: #dfd3f8;
+}
+
+.equip-summary-power {
+  font-size: 16px;
+  font-weight: 900;
+  color: #ffe94f;
+  letter-spacing: 0.3px;
+}
+
+.equip-summary-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.equip-stat-chip {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.equip-stat-chip.atk {
+  background: rgba(255, 92, 92, 0.22);
+  color: #ff9a9a;
+}
+
+.equip-stat-chip.def {
+  background: rgba(79, 195, 247, 0.22);
+  color: #9ce6ff;
+}
+
+.equip-stat-chip.fx {
+  background: rgba(168, 255, 120, 0.16);
+  color: #d6ffbd;
+}
+
 .paperdoll-sprite {
   flex: 0 0 auto;
   background: radial-gradient(circle, #ffe49e, transparent 70%);
@@ -702,6 +760,29 @@ button:active:not(:disabled) {
   border-radius: 5px;
   background: #f0e6ff;
   border: 1px solid var(--ink);
+}
+
+.item-power-delta {
+  font-size: 10px;
+  font-weight: 900;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--ink);
+}
+
+.item-power-delta.up {
+  background: #d8ffcf;
+  color: #166534;
+}
+
+.item-power-delta.down {
+  background: #ffe0e0;
+  color: #b91c1c;
+}
+
+.item-power-delta.flat {
+  background: #f3f4f6;
+  color: #4b5563;
 }
 
 .item-stats {

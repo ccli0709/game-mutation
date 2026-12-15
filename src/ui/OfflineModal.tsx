@@ -1,5 +1,6 @@
 import { Gift } from 'lucide-react';
 import { useGameStore } from '../store/gameStore.ts';
+import { CodeTag } from './CodeTag.tsx';
 
 export function OfflineModal() {
   const reward = useGameStore((s) => s.offlineReward);
@@ -15,6 +16,7 @@ export function OfflineModal() {
   return (
     <div className="modal-backdrop">
       <div className="modal-card">
+        <CodeTag file="src/ui/OfflineModal.tsx" label="離線收益彈窗" />
         <div className="modal-title">
           <Gift size={20} />
           <span>離線放置收益</span>

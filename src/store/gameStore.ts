@@ -1,13 +1,18 @@
 import { get, set } from 'idb-keyval';
 import { create } from 'zustand';
+import { computeTeamReactions } from '../core/elements.ts';
 import { createStarterLoadout, getGeneDef } from '../core/genes.ts';
 import { HYBRID_PALETTE_MAP } from '../core/hybrids.ts';
 import {
+  DEFAULT_SLOT_LEVELS,
+  computeTeamBackAura,
   computeTotalStats,
   getEligibleHybridFamilies,
+  getPrimaryElement,
   getSlotUpgradeBulkCost,
   getXpToNextLevel,
   rollDevourChoices,
+  type ComputedStatsResult,
 } from '../core/rules.ts';
 import {
   GameSaveDataSchema,
@@ -19,6 +24,8 @@ import {
   type GeneSlot,
   type MutationLoadout,
   type OfflineReward,
+  type SlimeMember,
+  type TeamReaction,
 } from '../core/schemas.ts';
 import {
   playAttack,
@@ -31,13 +38,23 @@ import {
 import { calcEnemyHit, calcKillRewards, calcOfflineRewards, calcPlayerHit } from '../engine/combat.ts';
 import { WAVES_PER_STAGE, spawnEnemy } from '../engine/enemies.ts';
 
-const SAVE_KEY = 'game_mutation_save_v1';
+const SAVE_KEY = 'game_mutation_save_v2';
+const CODE_HINTS_KEY = 'gm_dev_code_hints';
+
+function loadInitialCodeHints(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(CODE_HINTS_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 export interface FloatingText {
   id: number;
   text: string;
-  x: number; // 0..1 normalized
-  y: number; // 0..1 normalized
+  x: number;
+  y: number;
   color: string;
   isCrit?: boolean;
   ttl: number;
@@ -50,27 +67,89 @@ export interface EnemyDeathBurst {
 }
 
 export interface CombatEvents {
-  playerLunge: number; // 0..1 animation pulse
-  enemyLunge: number; // 0..1 animation pulse
-  enemyEnter: number; // 1..0 slide in from right
-  playerHurt: number; // 0..1 flash
-  enemyHurt: number; // 0..1 flash
-  transformFlash: number; // 0..1 flash when equipping/mutating!
+  playerLunge: number;
+  enemyLunge: number;
+  enemyEnter: number;
+  playerHurt: number;
+  enemyHurt: number;
+  transformFlash: number;
   screenShake: number;
   deathBurst: EnemyDeathBurst | null;
   floatingTexts: FloatingText[];
+}
+
+export interface SquadComputedSnapshot {
+  memberResults: Record<string, ComputedStatsResult>;
+  teamReactions: TeamReaction[];
+  totalDps: number;
+  totalPower: number;
+  totalLoot: number;
+}
+
+function createEmptyEquipped() {
+  return {
+    weapon: null,
+    armor: null,
+    relic: null,
+    hat: null,
+    cape: null,
+    shoes: null,
+  };
+}
+
+function createInitialSquad(): SlimeMember[] {
+  return [
+    {
+      id: 'slime_1',
+      name: '圓瞳',
+      eyeVariant: 'round',
+      unlocked: true,
+      unlockStage: 0,
+      role: 'front',
+      mutations: createStarterLoadout(),
+      equipped: createEmptyEquipped(),
+      equipSlotLevels: { ...DEFAULT_SLOT_LEVELS },
+      lockedGeneSlots: [],
+      activeHybridPaletteId: null,
+    },
+    {
+      id: 'slime_2',
+      name: '懶瞳',
+      eyeVariant: 'sleepy',
+      unlocked: false,
+      unlockStage: 20,
+      role: 'back',
+      mutations: createStarterLoadout(),
+      equipped: createEmptyEquipped(),
+      equipSlotLevels: { ...DEFAULT_SLOT_LEVELS },
+      lockedGeneSlots: [],
+      activeHybridPaletteId: null,
+    },
+    {
+      id: 'slime_3',
+      name: '星瞳',
+      eyeVariant: 'star',
+      unlocked: false,
+      unlockStage: 50,
+      role: 'back',
+      mutations: createStarterLoadout(),
+      equipped: createEmptyEquipped(),
+      equipSlotLevels: { ...DEFAULT_SLOT_LEVELS },
+      lockedGeneSlots: [],
+      activeHybridPaletteId: null,
+    },
+  ];
 }
 
 function createInitialSave(): GameSaveData {
   const starter = createStarterLoadout();
   const discovered = Object.values(starter).map((m) => m.geneId);
   const collection: GameSaveData['geneCollection'] = {};
-  for (const [slot, m] of Object.entries(starter)) {
+  for (const m of Object.values(starter)) {
     collection[m.geneId] = { ...m };
-    void slot;
   }
   return {
-    version: 1,
+    version: 2,
     stage: 1,
     wave: 1,
     highestStage: 1,
@@ -84,31 +163,50 @@ function createInitialSave(): GameSaveData {
     vibrateEnabled: true,
     kills: 0,
     bossKills: 0,
-    mutations: starter,
-    equipped: {
-      weapon: null,
-      armor: null,
-      relic: null,
-      hat: null,
-      cape: null,
-      shoes: null,
-    },
-    equipSlotLevels: {
-      weapon: 1,
-      armor: 1,
-      relic: 1,
-      hat: 1,
-      cape: 1,
-      shoes: 1,
-    },
-    lockedGeneSlots: [],
+    activeMemberId: 'slime_1',
+    squad: createInitialSquad(),
     unlockedHybrids: [],
-    activeHybridPaletteId: null,
     inventory: [],
     discoveredGenes: discovered,
     geneCollection: collection,
     lastSavedAt: Date.now(),
   };
+}
+
+export function getActiveMember(save: GameSaveData): SlimeMember {
+  return save.squad.find((m) => m.id === save.activeMemberId) ?? save.squad[0];
+}
+
+export function computeSquadSnapshot(save: GameSaveData): SquadComputedSnapshot {
+  const unlocked = save.squad.filter((m) => m.unlocked);
+  const primaryElements = unlocked.map((m) => getPrimaryElement(m.mutations));
+  const teamReactions = computeTeamReactions(primaryElements);
+  const teamBackAura = computeTeamBackAura(unlocked.map((m) => m.mutations));
+
+  const memberResults: Record<string, ComputedStatsResult> = {};
+  let totalDps = 0;
+  let totalPower = 0;
+  let totalLoot = 0;
+
+  for (const m of save.squad) {
+    const res = computeTotalStats(
+      m.mutations,
+      m.equipped,
+      save.level,
+      m.equipSlotLevels,
+      m.activeHybridPaletteId,
+      teamReactions,
+      teamBackAura,
+    );
+    memberResults[m.id] = res;
+    if (m.unlocked) {
+      totalDps += res.dps;
+      totalPower += res.power;
+      totalLoot = Math.max(totalLoot, res.stats.loot);
+    }
+  }
+
+  return { memberResults, teamReactions, totalDps, totalPower, totalLoot };
 }
 
 let floatingIdCounter = 1;
@@ -118,19 +216,27 @@ let saveTimer: number | null = null;
 interface GameStoreState {
   save: GameSaveData;
   hydrated: boolean;
-  playerHp: number;
-  playerMaxHp: number;
+  showCodeHints: boolean;
+  memberHp: Record<string, number>;
+  memberMaxHp: Record<string, number>;
+  memberReviveTimer: Record<string, number>;
   enemy: EnemyEntity;
   pendingDevour: DevourChoice[] | null;
   offlineReward: OfflineReward | null;
   lastBanner: string | null;
   events: CombatEvents;
-  playerAttackAcc: number;
+  memberAttackAcc: Record<string, number>;
   enemyAttackAcc: number;
+  bossRotateAcc: number;
   regenAcc: number;
 
   hydrate: () => Promise<void>;
   tick: (dt: number) => void;
+  toggleCodeHints: () => void;
+  setActiveMember: (id: string) => void;
+  toggleMemberRole: (id: string) => void;
+  jumpToStage: (stage: number) => void;
+  unlockAllMembers: () => void;
   challengeBoss: () => void;
   toggleAutoBoss: () => void;
   toggleShowEquipVisual: () => void;
@@ -155,66 +261,99 @@ interface GameStoreState {
 }
 
 const initialSave = createInitialSave();
-const initialStats = computeTotalStats(
-  initialSave.mutations,
-  initialSave.equipped,
-  initialSave.level,
-  initialSave.equipSlotLevels,
-  initialSave.activeHybridPaletteId,
-);
-
-function calcSaveStats(save: GameSaveData) {
-  return computeTotalStats(
-    save.mutations,
-    save.equipped,
-    save.level,
-    save.equipSlotLevels,
-    save.activeHybridPaletteId,
-  );
+const initialSnap = computeSquadSnapshot(initialSave);
+const initialHpMap: Record<string, number> = {};
+const initialMaxHpMap: Record<string, number> = {};
+const initialReviveMap: Record<string, number> = {};
+const initialAccMap: Record<string, number> = {};
+for (const m of initialSave.squad) {
+  const hp = initialSnap.memberResults[m.id].stats.hp;
+  initialHpMap[m.id] = hp;
+  initialMaxHpMap[m.id] = hp;
+  initialReviveMap[m.id] = 0;
+  initialAccMap[m.id] = 0;
 }
 
-export const useGameStore = create<GameStoreState>((setState, getState) => ({
-  save: initialSave,
-  hydrated: false,
-  playerHp: initialStats.stats.hp,
-  playerMaxHp: initialStats.stats.hp,
-  enemy: spawnEnemy(1, 1, false),
-  pendingDevour: null,
-  offlineReward: null,
-  lastBanner: null,
-  events: {
+function emptyEvents(): CombatEvents {
+  return {
     playerLunge: 0,
     enemyLunge: 0,
-    enemyEnter: 1,
+    enemyEnter: 0,
     playerHurt: 0,
     enemyHurt: 0,
     transformFlash: 0,
     screenShake: 0,
     deathBurst: null,
     floatingTexts: [],
-  },
-  playerAttackAcc: 0,
+  };
+}
+
+function updateActiveMember(
+  save: GameSaveData,
+  updater: (m: SlimeMember) => SlimeMember,
+): GameSaveData {
+  return {
+    ...save,
+    squad: save.squad.map((m) => (m.id === save.activeMemberId ? updater(m) : m)),
+  };
+}
+
+function syncMemberHpCaps(
+  save: GameSaveData,
+  prevHp: Record<string, number>,
+  prevMax: Record<string, number>,
+  healRatio = false,
+): { memberHp: Record<string, number>; memberMaxHp: Record<string, number> } {
+  const snap = computeSquadSnapshot(save);
+  const memberHp: Record<string, number> = {};
+  const memberMaxHp: Record<string, number> = {};
+  for (const m of save.squad) {
+    const maxHp = Math.max(1, snap.memberResults[m.id].stats.hp);
+    memberMaxHp[m.id] = maxHp;
+    if (healRatio) {
+      memberHp[m.id] = maxHp;
+    } else {
+      const oldMax = prevMax[m.id] ?? maxHp;
+      const delta = Math.max(0, maxHp - oldMax);
+      memberHp[m.id] = Math.min(maxHp, Math.max(0, (prevHp[m.id] ?? maxHp) + delta));
+    }
+  }
+  return { memberHp, memberMaxHp };
+}
+
+export const useGameStore = create<GameStoreState>((setState, getState) => ({
+  save: initialSave,
+  hydrated: false,
+  showCodeHints: loadInitialCodeHints(),
+  memberHp: initialHpMap,
+  memberMaxHp: initialMaxHpMap,
+  memberReviveTimer: initialReviveMap,
+  enemy: spawnEnemy(1, 1, false),
+  pendingDevour: null,
+  offlineReward: null,
+  lastBanner: null,
+  events: emptyEvents(),
+  memberAttackAcc: initialAccMap,
   enemyAttackAcc: 0,
+  bossRotateAcc: 0,
   regenAcc: 0,
 
   scheduleSave: () => {
-    if (saveTimer !== null) return;
+    if (saveTimer !== null) window.clearTimeout(saveTimer);
     saveTimer = window.setTimeout(() => {
-      saveTimer = null;
       const current = getState().save;
-      const toSave: GameSaveData = { ...current, lastSavedAt: Date.now() };
-      void set(SAVE_KEY, toSave);
-    }, 800);
+      const payload = { ...current, lastSavedAt: Date.now() };
+      set(SAVE_KEY, payload).catch(() => {});
+      saveTimer = null;
+    }, 500);
   },
 
   triggerTransformFlash: (banner) => {
-    playTransform();
     setState((st) => ({
       lastBanner: banner ?? st.lastBanner,
       events: {
         ...st.events,
         transformFlash: 1,
-        screenShake: Math.max(st.events.screenShake, 0.35),
       },
     }));
   },
@@ -222,171 +361,558 @@ export const useGameStore = create<GameStoreState>((setState, getState) => ({
   hydrate: async () => {
     try {
       const raw = await get<unknown>(SAVE_KEY);
-      if (raw) {
-        const parsed = GameSaveDataSchema.safeParse(raw);
-        if (parsed.success) {
-          const loaded = parsed.data;
-          setAudioPrefs({
-            soundEnabled: loaded.soundEnabled,
-            vibrateEnabled: loaded.vibrateEnabled,
-          });
-          const computed = calcSaveStats(loaded);
-          const reward = calcOfflineRewards(
-            loaded.lastSavedAt,
-            Date.now(),
-            loaded.stage,
-            computed.dps,
-            computed.stats.loot,
-          );
-          setState({
-            save: loaded,
-            hydrated: true,
-            playerHp: computed.stats.hp,
-            playerMaxHp: computed.stats.hp,
-            enemy: spawnEnemy(loaded.stage, loaded.wave, false),
-            offlineReward: reward,
-          });
-          return;
-        }
+      if (!raw) {
+        setState({ hydrated: true });
+        return;
       }
+      const parsed = GameSaveDataSchema.safeParse(raw);
+      if (!parsed.success) {
+        // v2 schema mismatch => clean reset
+        setState({ hydrated: true });
+        return;
+      }
+      const save = parsed.data;
+      setAudioPrefs({ soundEnabled: save.soundEnabled, vibrateEnabled: save.vibrateEnabled });
+      const snap = computeSquadSnapshot(save);
+      const reward = calcOfflineRewards(
+        save.lastSavedAt,
+        Date.now(),
+        save.stage,
+        snap.totalDps,
+        snap.totalLoot,
+      );
+      const { memberHp, memberMaxHp } = syncMemberHpCaps(save, {}, {}, true);
+      setState({
+        save,
+        hydrated: true,
+        memberHp,
+        memberMaxHp,
+        enemy: spawnEnemy(save.stage, save.wave, false),
+        offlineReward: reward,
+      });
     } catch {
-      // Ignore storage errors and keep fresh save
+      setState({ hydrated: true });
     }
-    setState({ hydrated: true });
   },
 
-  dismissOfflineReward: () => {
-    const st = getState();
-    const reward = st.offlineReward;
-    if (!reward) return;
+  toggleCodeHints: () => {
+    const next = !getState().showCodeHints;
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(CODE_HINTS_KEY, next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+    }
+    setState({ showCodeHints: next });
+  },
 
-    const mergedInv = [...reward.itemsFound, ...st.save.inventory].slice(0, 36);
+  setActiveMember: (id) => {
+    const st = getState();
+    const target = st.save.squad.find((m) => m.id === id);
+    if (!target || !target.unlocked) return;
+    setState({ save: { ...st.save, activeMemberId: id } });
+    getState().scheduleSave();
+  },
+
+  toggleMemberRole: (id) => {
+    const st = getState();
+    const target = st.save.squad.find((m) => m.id === id);
+    if (!target || !target.unlocked) return;
+    const nextRole = target.role === 'front' ? 'back' : 'front';
+    const nextSave: GameSaveData = {
+      ...st.save,
+      squad: st.save.squad.map((m) => (m.id === id ? { ...m, role: nextRole } : m)),
+    };
     setState({
-      offlineReward: null,
-      save: {
-        ...st.save,
-        gold: st.save.gold + reward.goldEarned,
-        dna: st.save.dna + reward.dnaEarned,
-        kills: st.save.kills + reward.kills,
-        inventory: mergedInv,
-        lastSavedAt: Date.now(),
-      },
+      save: nextSave,
+      lastBanner: `${target.name} 改為 ${nextRole === 'front' ? '前排坦傷' : '後排輸出'}`,
     });
-    st.scheduleSave();
+    getState().scheduleSave();
+  },
+
+  jumpToStage: (stage) => {
+    const safeStage = Math.max(1, Math.floor(stage));
+    const st = getState();
+    const nextSave: GameSaveData = {
+      ...st.save,
+      stage: safeStage,
+      wave: 1,
+      highestStage: Math.max(st.save.highestStage, safeStage),
+    };
+    const { memberHp, memberMaxHp } = syncMemberHpCaps(nextSave, st.memberHp, st.memberMaxHp, true);
+    setState({
+      save: nextSave,
+      memberHp,
+      memberMaxHp,
+      enemy: spawnEnemy(safeStage, 1, false),
+      pendingDevour: null,
+      lastBanner: `測試跳至第 ${safeStage} 關`,
+    });
+    getState().scheduleSave();
+  },
+
+  unlockAllMembers: () => {
+    const st = getState();
+    const nextSave: GameSaveData = {
+      ...st.save,
+      squad: st.save.squad.map((m) => ({ ...m, unlocked: true })),
+    };
+    const { memberHp, memberMaxHp } = syncMemberHpCaps(nextSave, st.memberHp, st.memberMaxHp, true);
+    setState({
+      save: nextSave,
+      memberHp,
+      memberMaxHp,
+      lastBanner: '已解鎖全部 3 位史萊姆夥伴！',
+    });
+    getState().scheduleSave();
+  },
+
+  tick: (rawDt) => {
+    const dt = Math.min(0.1, Math.max(0, rawDt));
+    const st = getState();
+    if (!st.hydrated || st.pendingDevour || st.offlineReward) return;
+
+    let { save, enemy, enemyAttackAcc, bossRotateAcc, regenAcc } = st;
+    const memberHp = { ...st.memberHp };
+    const memberMaxHp = { ...st.memberMaxHp };
+    const memberReviveTimer = { ...st.memberReviveTimer };
+    const memberAttackAcc = { ...st.memberAttackAcc };
+    let lastBanner = st.lastBanner;
+    const events: CombatEvents = {
+      playerLunge: Math.max(0, st.events.playerLunge - dt * 4.5),
+      enemyLunge: Math.max(0, st.events.enemyLunge - dt * 4.5),
+      enemyEnter: Math.max(0, st.events.enemyEnter - dt * 3.8),
+      playerHurt: Math.max(0, st.events.playerHurt - dt * 3.6),
+      enemyHurt: Math.max(0, st.events.enemyHurt - dt * 4.2),
+      transformFlash: Math.max(0, st.events.transformFlash - dt * 2.4),
+      screenShake: Math.max(0, st.events.screenShake - dt * 5),
+      deathBurst: st.events.deathBurst,
+      floatingTexts: st.events.floatingTexts
+        .map((t) => ({ ...t, y: t.y - dt * 0.24, ttl: t.ttl - dt }))
+        .filter((t) => t.ttl > 0),
+    };
+
+    const snap = computeSquadSnapshot(save);
+    const unlocked = save.squad.filter((m) => m.unlocked);
+
+    // Revive timer tick (6s jelly reformation)
+    for (const m of unlocked) {
+      if ((memberHp[m.id] ?? 0) <= 0) {
+        const nextT = (memberReviveTimer[m.id] ?? 0) - dt;
+        if (nextT <= 0) {
+          memberReviveTimer[m.id] = 0;
+          memberHp[m.id] = Math.round((memberMaxHp[m.id] ?? 100) * 0.75);
+          events.floatingTexts.push({
+            id: floatingIdCounter++,
+            text: `${m.name}重組完成`,
+            x: 0.26,
+            y: 0.42,
+            color: '#9cf5ff',
+            ttl: 0.9,
+          });
+        } else {
+          memberReviveTimer[m.id] = nextT;
+        }
+      }
+    }
+
+    // Regen every 1s
+    regenAcc += dt;
+    if (regenAcc >= 1) {
+      regenAcc -= 1;
+      for (const m of unlocked) {
+        if ((memberHp[m.id] ?? 0) <= 0) continue;
+        const regen = snap.memberResults[m.id].stats.regen;
+        if (regen > 0) {
+          memberHp[m.id] = Math.min(memberMaxHp[m.id] ?? 100, (memberHp[m.id] ?? 0) + regen);
+        }
+      }
+    }
+
+    // Stage 50+ Boss elemental weakness rotation (every 8s)
+    if (enemy.isBoss && enemy.rotatingElements && enemy.rotatingElements.length > 1) {
+      bossRotateAcc += dt;
+      if (bossRotateAcc >= 8) {
+        bossRotateAcc -= 8;
+        const curIdx = enemy.rotatingElements.indexOf(enemy.shieldElement ?? enemy.family);
+        const nextElem = enemy.rotatingElements[(curIdx + 1) % enemy.rotatingElements.length];
+        enemy = {
+          ...enemy,
+          shieldElement: nextElem,
+          shield: enemy.maxShield > 0 && enemy.shield <= 0 ? Math.round(enemy.maxShield * 0.4) : enemy.shield,
+        };
+        events.floatingTexts.push({
+          id: floatingIdCounter++,
+          text: `弱點切換!`,
+          x: 0.72,
+          y: 0.26,
+          color: '#ffe45e',
+          ttl: 1.0,
+        });
+      }
+    }
+
+    // Alive slime attacks
+    let killed = false;
+    for (let idx = 0; idx < unlocked.length; idx += 1) {
+      const m = unlocked[idx];
+      if ((memberHp[m.id] ?? 0) <= 0 || killed) continue;
+
+      const res = snap.memberResults[m.id];
+      const interval = 1 / Math.max(0.4, res.stats.spd);
+      memberAttackAcc[m.id] = (memberAttackAcc[m.id] ?? 0) + dt;
+      if (memberAttackAcc[m.id] >= interval) {
+        memberAttackAcc[m.id] -= interval;
+        const hit = calcPlayerHit(res.stats, enemy, Math.random, res.primaryElement);
+        let nextShield = enemy.shield;
+        if (hit.shieldDamage > 0) {
+          nextShield = Math.max(0, enemy.shield - hit.shieldDamage);
+        }
+        enemy = { ...enemy, hp: Math.max(0, enemy.hp - hit.damage), shield: nextShield };
+        if (hit.healed > 0) {
+          memberHp[m.id] = Math.min(memberMaxHp[m.id] ?? 100, (memberHp[m.id] ?? 0) + hit.healed);
+        }
+        events.playerLunge = 1;
+        events.enemyHurt = 1;
+        if (hit.isCrit) {
+          events.screenShake = Math.max(events.screenShake, 0.5);
+          playCrit();
+        } else {
+          playAttack();
+        }
+
+        const labelSuffix =
+          hit.matchup?.label && hit.matchup.label.length > 0 ? ` ${hit.matchup.label}` : '';
+        const textColor = hit.isCrit
+          ? '#ffe94f'
+          : hit.matchup?.kind === 'advantage' || hit.matchup?.kind === 'mutual'
+            ? '#7ef0ff'
+            : hit.matchup?.kind === 'cancel'
+              ? '#c5ff5e'
+              : hit.matchup?.kind === 'resist'
+                ? '#c4b8d1'
+                : '#ffffff';
+
+        events.floatingTexts.push({
+          id: floatingIdCounter++,
+          text: `${hit.isCrit ? '💥' : ''}-${hit.damage}${labelSuffix}`,
+          x: 0.7 + (Math.random() - 0.5) * 0.14,
+          y: 0.34 - idx * 0.05 + (Math.random() - 0.5) * 0.06,
+          color: textColor,
+          isCrit: hit.isCrit,
+          ttl: 0.78,
+        });
+
+        if (enemy.hp <= 0) {
+          killed = true;
+          break;
+        }
+      }
+    }
+
+    // Enemy attacks
+    if (!killed && enemy.hp > 0) {
+      enemyAttackAcc += dt;
+      const eInterval = enemy.isBoss ? 1.3 : 1.55;
+      if (enemyAttackAcc >= eInterval) {
+        enemyAttackAcc -= eInterval;
+        const alive = unlocked.filter((m) => (memberHp[m.id] ?? 0) > 0);
+        if (alive.length > 0) {
+          const frontAlive = alive.filter((m) => m.role === 'front');
+          const targets =
+            enemy.isBoss && enemy.stage >= 50
+              ? alive // Stage 50+ Boss AoE!
+              : [frontAlive[0] ?? alive[0]];
+
+          events.enemyLunge = 1;
+          events.playerHurt = 1;
+
+          for (const target of targets) {
+            const res = snap.memberResults[target.id];
+            const hit = calcEnemyHit(res.stats, enemy, Math.random, res.primaryElement);
+            const dmg = targets.length > 1 ? Math.max(1, Math.round(hit.damage * 0.65)) : hit.damage;
+            memberHp[target.id] = Math.max(0, (memberHp[target.id] ?? 0) - dmg);
+            events.floatingTexts.push({
+              id: floatingIdCounter++,
+              text: `-${dmg}`,
+              x: 0.25 + (Math.random() - 0.5) * 0.1,
+              y: 0.36 + (Math.random() - 0.5) * 0.08,
+              color: '#ff6b8f',
+              ttl: 0.75,
+            });
+            if (hit.thornsDamage > 0) {
+              enemy = { ...enemy, hp: Math.max(0, enemy.hp - hit.thornsDamage) };
+            }
+            if (memberHp[target.id] <= 0) {
+              memberReviveTimer[target.id] = 6;
+            }
+          }
+
+          if (enemy.hp <= 0) {
+            killed = true;
+          }
+
+          // Check total party wipe
+          const stillAlive = unlocked.some((m) => (memberHp[m.id] ?? 0) > 0);
+          if (!stillAlive && !killed) {
+            save = { ...save, wave: 1 };
+            enemy = spawnEnemy(save.stage, 1, false);
+            bossRotateAcc = 0;
+            for (const m of unlocked) {
+              memberHp[m.id] = memberMaxHp[m.id] ?? 100;
+              memberReviveTimer[m.id] = 0;
+            }
+            lastBanner = '全隊重組！滿血再戰第 1 波';
+            events.floatingTexts.push({
+              id: floatingIdCounter++,
+              text: '滿血重組！',
+              x: 0.28,
+              y: 0.3,
+              color: '#6ce8b7',
+              ttl: 1.1,
+            });
+          }
+        }
+      }
+    }
+
+    // Handle enemy defeat
+    if (killed) {
+      events.deathBurst = {
+        id: burstIdCounter++,
+        mutations: enemy.mutations,
+        isBoss: enemy.isBoss,
+      };
+      const leadStats = snap.memberResults[save.activeMemberId]?.stats ?? snap.memberResults.slime_1.stats;
+      const rewards = calcKillRewards(enemy, { ...leadStats, loot: snap.totalLoot });
+      let gold = save.gold + rewards.gold;
+      let dna = save.dna + rewards.dna;
+      let xp = save.xp + rewards.xp;
+      let level = save.level;
+
+      while (xp >= getXpToNextLevel(level)) {
+        xp -= getXpToNextLevel(level);
+        level += 1;
+      }
+
+      const inventory = [...save.inventory];
+      if (rewards.droppedItem && inventory.length < 36) {
+        inventory.push(rewards.droppedItem);
+        playDrop();
+        events.floatingTexts.push({
+          id: floatingIdCounter++,
+          text: `掉落 ${rewards.droppedItem.name}!`,
+          x: 0.65,
+          y: 0.25,
+          color: '#ffd43b',
+          ttl: 1.1,
+        });
+      }
+
+      events.floatingTexts.push({
+        id: floatingIdCounter++,
+        text: `+${rewards.gold}G${rewards.dna > 0 ? ` +${rewards.dna}DNA` : ''}`,
+        x: 0.68,
+        y: 0.45,
+        color: '#ffe94f',
+        ttl: 0.9,
+      });
+
+      const wasBoss = enemy.isBoss;
+      let stage = save.stage;
+      let wave = save.wave;
+      let highestStage = save.highestStage;
+      let squad = save.squad;
+      let pendingDevour: DevourChoice[] | null = st.pendingDevour;
+
+      if (wasBoss) {
+        // Check Stage 20 / 50 partner unlock!
+        if (stage >= 20 && !squad[1].unlocked) {
+          squad = squad.map((m, i) => (i === 1 ? { ...m, unlocked: true } : m));
+          lastBanner = '🎉 新夥伴「懶瞳」加入小隊！';
+        }
+        if (stage >= 50 && !squad[2].unlocked) {
+          squad = squad.map((m, i) => (i === 2 ? { ...m, unlocked: true } : m));
+          lastBanner = '🎉 新夥伴「星瞳」加入小隊！';
+        }
+        pendingDevour = rollDevourChoices(enemy, save.geneCollection);
+        stage += 1;
+        wave = 1;
+        highestStage = Math.max(highestStage, stage);
+        enemy = spawnEnemy(stage, wave, false);
+        bossRotateAcc = 0;
+        events.enemyEnter = 1;
+        for (const m of squad) {
+          if (m.unlocked) {
+            memberHp[m.id] = memberMaxHp[m.id] ?? 100;
+            memberReviveTimer[m.id] = 0;
+          }
+        }
+      } else {
+        wave += 1;
+        if (wave > WAVES_PER_STAGE && save.autoBoss) {
+          wave = WAVES_PER_STAGE;
+          enemy = spawnEnemy(stage, wave, true);
+        } else {
+          if (wave > WAVES_PER_STAGE) wave = WAVES_PER_STAGE;
+          enemy = spawnEnemy(stage, wave, false);
+        }
+        bossRotateAcc = 0;
+        events.enemyEnter = 1;
+        // Revive downed slimes on wave clear
+        for (const m of squad) {
+          if (m.unlocked && (memberHp[m.id] ?? 0) <= 0) {
+            memberHp[m.id] = Math.round((memberMaxHp[m.id] ?? 100) * 0.6);
+            memberReviveTimer[m.id] = 0;
+          }
+        }
+      }
+
+      save = {
+        ...save,
+        stage,
+        wave,
+        highestStage,
+        gold,
+        dna,
+        xp,
+        level,
+        kills: save.kills + 1,
+        bossKills: save.bossKills + (wasBoss ? 1 : 0),
+        squad,
+        inventory,
+      };
+
+      const synced = syncMemberHpCaps(save, memberHp, memberMaxHp, wasBoss);
+      setState({
+        save,
+        enemy,
+        pendingDevour,
+        memberHp: synced.memberHp,
+        memberMaxHp: synced.memberMaxHp,
+        memberReviveTimer,
+        memberAttackAcc,
+        enemyAttackAcc,
+        bossRotateAcc,
+        regenAcc,
+        lastBanner,
+        events,
+      });
+      getState().scheduleSave();
+      return;
+    }
+
+    setState({
+      save,
+      enemy,
+      memberHp,
+      memberMaxHp,
+      memberReviveTimer,
+      memberAttackAcc,
+      enemyAttackAcc,
+      bossRotateAcc,
+      regenAcc,
+      lastBanner,
+      events,
+    });
   },
 
   challengeBoss: () => {
     const st = getState();
-    if (st.pendingDevour) return;
-    if (st.enemy.isBoss) return;
-    const computed = calcSaveStats(st.save);
     setState({
-      events: {
-        ...st.events,
-        enemyEnter: 1,
-      },
       enemy: spawnEnemy(st.save.stage, WAVES_PER_STAGE, true),
-      playerHp: computed.stats.hp,
-      playerMaxHp: computed.stats.hp,
-      playerAttackAcc: 0,
-      enemyAttackAcc: 0,
-      lastBanner: `第 ${st.save.stage} 關 BOSS 來襲！`,
+      bossRotateAcc: 0,
+      events: { ...st.events, enemyEnter: 1 },
+      lastBanner: `挑戰第 ${st.save.stage} 關 BOSS！`,
     });
   },
 
   toggleAutoBoss: () => {
-    setState((st) => ({ save: { ...st.save, autoBoss: !st.save.autoBoss } }));
+    const st = getState();
+    setState({ save: { ...st.save, autoBoss: !st.save.autoBoss } });
     getState().scheduleSave();
   },
 
   toggleShowEquipVisual: () => {
-    setState((st) => ({
-      save: { ...st.save, showEquipVisual: !st.save.showEquipVisual },
-      lastBanner: !st.save.showEquipVisual ? '已顯示裝備外觀' : '已隱藏裝備外觀（屬性保留）',
-    }));
+    const st = getState();
+    setState({ save: { ...st.save, showEquipVisual: !st.save.showEquipVisual } });
     getState().scheduleSave();
   },
 
   toggleSound: () => {
-    setState((st) => {
-      const next = !st.save.soundEnabled;
-      setAudioPrefs({ soundEnabled: next });
-      return { save: { ...st.save, soundEnabled: next } };
-    });
+    const st = getState();
+    const soundEnabled = !st.save.soundEnabled;
+    setAudioPrefs({ soundEnabled, vibrateEnabled: st.save.vibrateEnabled });
+    setState({ save: { ...st.save, soundEnabled } });
     getState().scheduleSave();
   },
 
   toggleVibrate: () => {
-    setState((st) => {
-      const next = !st.save.vibrateEnabled;
-      setAudioPrefs({ vibrateEnabled: next });
-      return { save: { ...st.save, vibrateEnabled: next } };
-    });
+    const st = getState();
+    const vibrateEnabled = !st.save.vibrateEnabled;
+    setAudioPrefs({ soundEnabled: st.save.soundEnabled, vibrateEnabled });
+    setState({ save: { ...st.save, vibrateEnabled } });
     getState().scheduleSave();
   },
 
   selectDevourChoice: (choice) => {
     const st = getState();
-    const gene = getGeneDef(choice.geneId);
-    const nextMutations: MutationLoadout = {
-      ...st.save.mutations,
-      [gene.slot]: {
-        geneId: gene.id,
-        tier: choice.nextTier,
-        xp: 0,
-        seed: choice.seed,
-      },
-    };
-    const nextCollection = {
+    const def = getGeneDef(choice.geneId);
+    const active = getActiveMember(st.save);
+    const isLocked = active.lockedGeneSlots.includes(def.slot);
+
+    const prevCol = st.save.geneCollection[choice.geneId];
+    const nextTier = prevCol ? Math.min(3, Math.max(prevCol.tier, choice.nextTier)) : choice.nextTier;
+    const geneCollection = {
       ...st.save.geneCollection,
-      [gene.id]: {
-        geneId: gene.id,
-        tier: choice.nextTier,
+      [choice.geneId]: {
+        geneId: choice.geneId,
+        tier: nextTier,
         xp: 0,
         seed: choice.seed,
       },
     };
-    const discovered = st.save.discoveredGenes.includes(gene.id)
+    const discoveredGenes = st.save.discoveredGenes.includes(choice.geneId)
       ? st.save.discoveredGenes
-      : [...st.save.discoveredGenes, gene.id];
+      : [...st.save.discoveredGenes, choice.geneId];
 
-    const computed = computeTotalStats(
-      nextMutations,
-      st.save.equipped,
-      st.save.level,
-      st.save.equipSlotLevels,
-      st.save.activeHybridPaletteId,
-    );
+    let nextSave: GameSaveData = {
+      ...st.save,
+      geneCollection,
+      discoveredGenes,
+    };
 
+    if (!isLocked) {
+      nextSave = updateActiveMember(nextSave, (m) => ({
+        ...m,
+        mutations: {
+          ...m.mutations,
+          [def.slot]: { geneId: choice.geneId, tier: nextTier, xp: 0, seed: choice.seed },
+        },
+      }));
+    }
+
+    const synced = syncMemberHpCaps(nextSave, st.memberHp, st.memberMaxHp, false);
+    playTransform();
     setState({
+      save: nextSave,
+      memberHp: synced.memberHp,
+      memberMaxHp: synced.memberMaxHp,
       pendingDevour: null,
-      playerHp: computed.stats.hp,
-      playerMaxHp: computed.stats.hp,
-      events: {
-        ...st.events,
-        enemyEnter: 1,
-      },
-      enemy: spawnEnemy(st.save.stage, st.save.wave, false),
-      save: {
-        ...st.save,
-        mutations: nextMutations,
-        geneCollection: nextCollection,
-        discoveredGenes: discovered,
-        lastSavedAt: Date.now(),
-      },
+      lastBanner: isLocked
+        ? `已收入基因庫：「${def.name}」T${nextTier}`
+        : `${active.name} 突變了「${def.name}」T${nextTier}！`,
+      events: { ...st.events, transformFlash: 1 },
     });
-    getState().triggerTransformFlash(
-      choice.isUpgrade ? `基因進化！${gene.name} T${choice.nextTier}` : `吞噬成功！獲得 ${gene.name}`,
-    );
     getState().scheduleSave();
   },
 
   skipDevour: () => {
     const st = getState();
     setState({
-      pendingDevour: null,
       save: { ...st.save, dna: st.save.dna + 12 },
-      enemy: spawnEnemy(st.save.stage, st.save.wave, false),
+      pendingDevour: null,
       lastBanner: '放棄吞噬，分解為 +12 DNA',
     });
     getState().scheduleSave();
@@ -394,64 +920,59 @@ export const useGameStore = create<GameStoreState>((setState, getState) => ({
 
   equipGeneFromCollection: (geneId) => {
     const st = getState();
-    const saved = st.save.geneCollection[geneId];
-    if (!saved) return;
-    const gene = getGeneDef(geneId);
-    const nextMutations: MutationLoadout = {
-      ...st.save.mutations,
-      [gene.slot]: { ...saved },
-    };
-    const computed = computeTotalStats(
-      nextMutations,
-      st.save.equipped,
-      st.save.level,
-      st.save.equipSlotLevels,
-      st.save.activeHybridPaletteId,
-    );
+    const state = st.save.geneCollection[geneId];
+    if (!state) return;
+    const def = getGeneDef(geneId);
+    const active = getActiveMember(st.save);
+    if (active.lockedGeneSlots.includes(def.slot)) {
+      setState({ lastBanner: `該部位已鎖定，請先解鎖！` });
+      return;
+    }
+    const nextSave = updateActiveMember(st.save, (m) => ({
+      ...m,
+      mutations: { ...m.mutations, [def.slot]: { ...state } },
+    }));
+    const synced = syncMemberHpCaps(nextSave, st.memberHp, st.memberMaxHp, false);
+    playTransform();
     setState({
-      playerMaxHp: computed.stats.hp,
-      playerHp: Math.min(st.playerHp, computed.stats.hp),
-      save: { ...st.save, mutations: nextMutations },
+      save: nextSave,
+      memberHp: synced.memberHp,
+      memberMaxHp: synced.memberMaxHp,
+      lastBanner: `${active.name} 裝配「${def.name}」T${state.tier}`,
+      events: { ...st.events, transformFlash: 1 },
     });
-    getState().triggerTransformFlash(`切換部位：${gene.name}`);
     getState().scheduleSave();
   },
 
   upgradeActiveGene: (slot) => {
     const st = getState();
-    const active = st.save.mutations[slot];
-    if (active.tier >= 3) return;
-    const cost = active.tier === 1 ? 15 : 40;
+    const active = getActiveMember(st.save);
+    const cur = active.mutations[slot];
+    if (cur.tier >= 3) return;
+    const cost = cur.tier === 1 ? 15 : 40;
     if (st.save.dna < cost) return;
-
-    const upgraded = { ...active, tier: active.tier + 1 };
-    const nextMutations: MutationLoadout = {
-      ...st.save.mutations,
-      [slot]: upgraded,
-    };
-    const nextCollection = {
-      ...st.save.geneCollection,
-      [active.geneId]: upgraded,
-    };
-    const computed = computeTotalStats(
-      nextMutations,
-      st.save.equipped,
-      st.save.level,
-      st.save.equipSlotLevels,
-      st.save.activeHybridPaletteId,
-    );
-    const gene = getGeneDef(active.geneId);
-    setState({
-      playerMaxHp: computed.stats.hp,
-      playerHp: computed.stats.hp,
-      save: {
+    const nextTier = cur.tier + 1;
+    const nextSlot = { ...cur, tier: nextTier };
+    const nextSave = updateActiveMember(
+      {
         ...st.save,
         dna: st.save.dna - cost,
-        mutations: nextMutations,
-        geneCollection: nextCollection,
+        geneCollection: {
+          ...st.save.geneCollection,
+          [cur.geneId]: nextSlot,
+        },
       },
+      (m) => ({ ...m, mutations: { ...m.mutations, [slot]: nextSlot } }),
+    );
+    const synced = syncMemberHpCaps(nextSave, st.memberHp, st.memberMaxHp, false);
+    playTransform();
+    setState({
+      save: nextSave,
+      memberHp: synced.memberHp,
+      memberMaxHp: synced.memberMaxHp,
+      lastBanner: `「${getGeneDef(cur.geneId).name}」進化至 T${nextTier}！`,
+      events: { ...st.events, transformFlash: 1 },
     });
-    getState().triggerTransformFlash(`${gene.name} 進化至 T${upgraded.tier}！`);
     getState().scheduleSave();
   },
 
@@ -459,130 +980,119 @@ export const useGameStore = create<GameStoreState>((setState, getState) => ({
     const st = getState();
     const item = st.save.inventory.find((i) => i.uid === uid);
     if (!item) return;
-
-    const prev = st.save.equipped[item.slot];
-    const nextInv = st.save.inventory.filter((i) => i.uid !== uid);
-    if (prev) nextInv.unshift(prev);
-
-    const nextEquipped = { ...st.save.equipped, [item.slot]: item };
-    const computed = computeTotalStats(
-      st.save.mutations,
-      nextEquipped,
-      st.save.level,
-      st.save.equipSlotLevels,
-      st.save.activeHybridPaletteId,
-    );
+    const active = getActiveMember(st.save);
+    const prev = active.equipped[item.slot];
+    const inventory = st.save.inventory.filter((i) => i.uid !== uid);
+    if (prev) inventory.push(prev);
+    const nextSave = updateActiveMember({ ...st.save, inventory }, (m) => ({
+      ...m,
+      equipped: { ...m.equipped, [item.slot]: item },
+    }));
+    const synced = syncMemberHpCaps(nextSave, st.memberHp, st.memberMaxHp, false);
+    playUpgrade();
     setState({
-      playerMaxHp: computed.stats.hp,
-      playerHp: Math.min(st.playerHp + 20, computed.stats.hp),
-      save: {
-        ...st.save,
-        equipped: nextEquipped,
-        inventory: nextInv,
-      },
+      save: nextSave,
+      memberHp: synced.memberHp,
+      memberMaxHp: synced.memberMaxHp,
+      lastBanner: `${active.name} 裝備「${item.name}」`,
+      events: { ...st.events, transformFlash: 0.7 },
     });
-    getState().triggerTransformFlash(`換上：${item.name}`);
     getState().scheduleSave();
   },
 
   toggleEquipLock: (uid) => {
-    setState((st) => ({
+    const st = getState();
+    setState({
       save: {
         ...st.save,
-        inventory: st.save.inventory.map((item) =>
-          item.uid === uid ? { ...item, locked: !item.locked } : item,
+        inventory: st.save.inventory.map((i) =>
+          i.uid === uid ? { ...i, locked: !i.locked } : i,
         ),
       },
-    }));
+    });
     getState().scheduleSave();
   },
 
   toggleGeneSlotLock: (slot) => {
-    setState((st) => {
-      const exists = st.save.lockedGeneSlots.includes(slot);
-      return {
-        save: {
-          ...st.save,
-          lockedGeneSlots: exists
-            ? st.save.lockedGeneSlots.filter((s) => s !== slot)
-            : [...st.save.lockedGeneSlots, slot],
-        },
-      };
-    });
+    const st = getState();
+    const nextSave = updateActiveMember(st.save, (m) => ({
+      ...m,
+      lockedGeneSlots: m.lockedGeneSlots.includes(slot)
+        ? m.lockedGeneSlots.filter((s) => s !== slot)
+        : [...m.lockedGeneSlots, slot],
+    }));
+    setState({ save: nextSave });
     getState().scheduleSave();
   },
 
   upgradeEquipSlot: (slot, count) => {
     const st = getState();
-    const curLv = st.save.equipSlotLevels[slot] ?? 1;
+    const active = getActiveMember(st.save);
+    const curLv = active.equipSlotLevels[slot] ?? 1;
     const cost = getSlotUpgradeBulkCost(curLv, count);
     if (st.save.gold < cost) return;
-
-    const nextLevels = { ...st.save.equipSlotLevels, [slot]: curLv + count };
-    const nextSave = {
-      ...st.save,
-      gold: st.save.gold - cost,
-      equipSlotLevels: nextLevels,
-    };
-    const computed = calcSaveStats(nextSave);
+    const nextSave = updateActiveMember(
+      { ...st.save, gold: st.save.gold - cost },
+      (m) => ({
+        ...m,
+        equipSlotLevels: { ...m.equipSlotLevels, [slot]: curLv + count },
+      }),
+    );
+    const synced = syncMemberHpCaps(nextSave, st.memberHp, st.memberMaxHp, false);
+    playUpgrade();
     setState({
       save: nextSave,
-      playerMaxHp: computed.stats.hp,
-      playerHp: Math.min(computed.stats.hp, st.playerHp + 15),
+      memberHp: synced.memberHp,
+      memberMaxHp: synced.memberMaxHp,
+      lastBanner: `${active.name} 槽位強化至 Lv.${curLv + count}`,
     });
-    const labelMap: Record<EquipSlot, string> = {
-      weapon: '武器',
-      armor: '護甲',
-      relic: '聖物',
-      hat: '帽子',
-      cape: '披風',
-      shoes: '鞋子',
-    };
-    const label = labelMap[slot];
-    getState().triggerTransformFlash(`${label}槽位強化至 Lv.${curLv + count}！`);
-    playUpgrade();
     getState().scheduleSave();
   },
 
   fuseHybridPalette: (hybridId) => {
     const st = getState();
-    if (st.save.unlockedHybrids.includes(hybridId)) return;
     const def = HYBRID_PALETTE_MAP[hybridId];
-    if (!def) return;
-
+    if (!def || st.save.unlockedHybrids.includes(hybridId)) return;
     const eligible = getEligibleHybridFamilies(st.save.geneCollection);
     if (!eligible.includes(def.families[0]) || !eligible.includes(def.families[1])) return;
     if (st.save.gold < def.goldCost || st.save.dna < def.dnaCost) return;
 
-    const nextSave: GameSaveData = {
-      ...st.save,
-      gold: st.save.gold - def.goldCost,
-      dna: st.save.dna - def.dnaCost,
-      unlockedHybrids: [...st.save.unlockedHybrids, hybridId],
-      activeHybridPaletteId: hybridId,
-    };
-    const computed = calcSaveStats(nextSave);
+    const nextSave = updateActiveMember(
+      {
+        ...st.save,
+        gold: st.save.gold - def.goldCost,
+        dna: st.save.dna - def.dnaCost,
+        unlockedHybrids: [...st.save.unlockedHybrids, hybridId],
+      },
+      (m) => ({ ...m, activeHybridPaletteId: hybridId }),
+    );
+    const synced = syncMemberHpCaps(nextSave, st.memberHp, st.memberMaxHp, false);
+    playTransform();
     setState({
       save: nextSave,
-      playerMaxHp: computed.stats.hp,
-      playerHp: computed.stats.hp,
+      memberHp: synced.memberHp,
+      memberMaxHp: synced.memberMaxHp,
+      lastBanner: `解鎖混種光暈「${def.name}」！`,
+      events: { ...st.events, transformFlash: 1 },
     });
-    getState().triggerTransformFlash(`交叉融合成功！解鎖「${def.name}」`);
     getState().scheduleSave();
   },
 
   selectHybridPalette: (hybridId) => {
     const st = getState();
-    if (hybridId !== null && !st.save.unlockedHybrids.includes(hybridId)) return;
-    const nextSave = { ...st.save, activeHybridPaletteId: hybridId };
-    const computed = calcSaveStats(nextSave);
+    if (hybridId && !st.save.unlockedHybrids.includes(hybridId)) return;
+    const nextSave = updateActiveMember(st.save, (m) => ({
+      ...m,
+      activeHybridPaletteId: hybridId,
+    }));
+    const synced = syncMemberHpCaps(nextSave, st.memberHp, st.memberMaxHp, false);
+    playTransform();
     setState({
       save: nextSave,
-      playerMaxHp: computed.stats.hp,
-      playerHp: Math.min(st.playerHp, computed.stats.hp),
+      memberHp: synced.memberHp,
+      memberMaxHp: synced.memberMaxHp,
+      events: { ...st.events, transformFlash: 0.7 },
     });
-    const label = hybridId ? HYBRID_PALETTE_MAP[hybridId]?.name ?? '混種色盤' : '原本表皮基因';
-    getState().triggerTransformFlash(`切換色盤：${label}`);
     getState().scheduleSave();
   },
 
@@ -590,256 +1100,76 @@ export const useGameStore = create<GameStoreState>((setState, getState) => ({
     const st = getState();
     const item = st.save.inventory.find((i) => i.uid === uid);
     if (!item || item.locked) return;
-    const gainGold =
-      item.rarity === 'legendary' ? 80 : item.rarity === 'epic' ? 40 : item.rarity === 'rare' ? 20 : 10;
-    const gainDna = item.rarity === 'legendary' ? 6 : item.rarity === 'epic' ? 3 : 1;
+    const goldGain = Math.round(10 * item.level * (item.rarity === 'legendary' ? 4 : item.rarity === 'epic' ? 2.4 : item.rarity === 'rare' ? 1.5 : 1));
     setState({
       save: {
         ...st.save,
-        gold: st.save.gold + gainGold,
-        dna: st.save.dna + gainDna,
+        gold: st.save.gold + goldGain,
         inventory: st.save.inventory.filter((i) => i.uid !== uid),
       },
-      lastBanner: `分解獲得 +${gainGold} 金幣 / +${gainDna} DNA`,
+      lastBanner: `分解「${item.name}」+${goldGain}G`,
     });
     getState().scheduleSave();
   },
 
   salvageAllWeaker: () => {
     const st = getState();
-    if (st.save.inventory.length === 0) return;
     const score = (i: EquipItem) =>
-      i.stats.atk * 3 + i.stats.hp * 0.4 + i.stats.def * 2.5 + i.stats.crit * 120 + i.stats.spd * 40;
-
+      i.stats.atk * 3 + i.stats.hp * 0.5 + i.stats.def * 2 + i.stats.crit * 60 + i.stats.spd * 20;
+    const active = getActiveMember(st.save);
     let goldGain = 0;
-    let dnaGain = 0;
-    const kept: EquipItem[] = [];
+    const keep: EquipItem[] = [];
     for (const item of st.save.inventory) {
-      if (item.locked) {
-        kept.push(item);
-        continue;
-      }
-      const current = st.save.equipped[item.slot as EquipSlot];
-      if (current && score(item) <= score(current)) {
-        goldGain += item.rarity === 'legendary' ? 80 : item.rarity === 'epic' ? 40 : item.rarity === 'rare' ? 20 : 10;
-        dnaGain += item.rarity === 'legendary' ? 6 : item.rarity === 'epic' ? 3 : 1;
+      const cur = active.equipped[item.slot];
+      if (!item.locked && cur && score(item) < score(cur)) {
+        goldGain += Math.round(8 * item.level);
       } else {
-        kept.push(item);
+        keep.push(item);
       }
     }
-    if (goldGain === 0 && dnaGain === 0) return;
+    setState({
+      save: { ...st.save, gold: st.save.gold + goldGain, inventory: keep },
+      lastBanner: `一鍵分解較弱裝備 +${goldGain}G`,
+    });
+    getState().scheduleSave();
+  },
+
+  dismissOfflineReward: () => {
+    const st = getState();
+    if (!st.offlineReward) return;
+    const r = st.offlineReward;
+    const inventory = [...st.save.inventory, ...r.itemsFound].slice(0, 36);
     setState({
       save: {
         ...st.save,
-        gold: st.save.gold + goldGain,
-        dna: st.save.dna + dnaGain,
-        inventory: kept,
+        gold: st.save.gold + r.goldEarned,
+        dna: st.save.dna + r.dnaEarned,
+        kills: st.save.kills + r.kills,
+        inventory,
       },
-      lastBanner: `一鍵分解獲得 +${goldGain} 金幣 / +${dnaGain} DNA`,
+      offlineReward: null,
     });
     getState().scheduleSave();
   },
 
   resetSave: async () => {
     const fresh = createInitialSave();
-    const computed = computeTotalStats(fresh.mutations, fresh.equipped, fresh.level);
+    const snap = computeSquadSnapshot(fresh);
+    const memberHp: Record<string, number> = {};
+    const memberMaxHp: Record<string, number> = {};
+    for (const m of fresh.squad) {
+      memberHp[m.id] = snap.memberResults[m.id].stats.hp;
+      memberMaxHp[m.id] = snap.memberResults[m.id].stats.hp;
+    }
     await set(SAVE_KEY, fresh);
     setState({
       save: fresh,
-      playerHp: computed.stats.hp,
-      playerMaxHp: computed.stats.hp,
+      memberHp,
+      memberMaxHp,
       enemy: spawnEnemy(1, 1, false),
       pendingDevour: null,
       offlineReward: null,
-      lastBanner: '已重置為全新軟泥小怪！',
+      lastBanner: '存檔已重置（v2）',
     });
-  },
-
-  tick: (dt) => {
-    const clampedDt = Math.min(0.1, dt);
-    const st = getState();
-    // Pause battle while player chooses boss gene or offline modal is open
-    if (st.pendingDevour || st.offlineReward) return;
-
-    const computed = calcSaveStats(st.save);
-    const stats = computed.stats;
-
-    let playerHp = Math.min(stats.hp, st.playerHp);
-    let enemy = st.enemy;
-    let playerAttackAcc = st.playerAttackAcc + clampedDt * stats.spd;
-    let enemyAttackAcc = st.enemyAttackAcc + clampedDt * (enemy.isBoss ? 0.72 : 0.62);
-    let regenAcc = st.regenAcc + clampedDt;
-
-    const events: CombatEvents = {
-      playerLunge: Math.max(0, st.events.playerLunge - clampedDt * 5.2),
-      enemyLunge: Math.max(0, st.events.enemyLunge - clampedDt * 5.2),
-      enemyEnter: Math.max(0, st.events.enemyEnter - clampedDt * 2.6),
-      playerHurt: Math.max(0, st.events.playerHurt - clampedDt * 4.5),
-      enemyHurt: Math.max(0, st.events.enemyHurt - clampedDt * 4.5),
-      transformFlash: Math.max(0, st.events.transformFlash - clampedDt * 2.4),
-      screenShake: Math.max(0, st.events.screenShake - clampedDt * 4.5),
-      deathBurst: st.events.deathBurst,
-      floatingTexts: st.events.floatingTexts
-        .map((ft) => ({ ...ft, y: ft.y - clampedDt * 0.14, ttl: ft.ttl - clampedDt }))
-        .filter((ft) => ft.ttl > 0),
-    };
-
-    const pushFloat = (text: string, x: number, y: number, color: string, isCrit = false) => {
-      events.floatingTexts.push({
-        id: floatingIdCounter++,
-        text,
-        x,
-        y,
-        color,
-        isCrit,
-        ttl: 0.78,
-      });
-      if (events.floatingTexts.length > 14) {
-        events.floatingTexts.shift();
-      }
-    };
-
-    // Passive regen every 1s
-    if (regenAcc >= 1) {
-      regenAcc -= 1;
-      if (stats.regen > 0 && playerHp < stats.hp) {
-        playerHp = Math.min(stats.hp, playerHp + stats.regen);
-      }
-    }
-
-    let nextSave = st.save;
-    let saveDirty = false;
-    let pendingDevour: DevourChoice[] | null = null;
-    let lastBanner = st.lastBanner;
-
-    // Player attacks!
-    if (playerAttackAcc >= 1) {
-      playerAttackAcc -= 1;
-      const hit = calcPlayerHit(stats, enemy);
-      enemy = { ...enemy, hp: Math.max(0, enemy.hp - hit.damage) };
-      events.playerLunge = 1;
-      events.enemyHurt = 1;
-      if (hit.isCrit) {
-        events.screenShake = Math.max(events.screenShake, 0.35);
-        playCrit();
-      } else {
-        playAttack();
-      }
-      pushFloat(
-        hit.isCrit ? `${hit.damage}!` : `${hit.damage}`,
-        0.71 + (Math.random() - 0.5) * 0.08,
-        0.44,
-        hit.isCrit ? '#ffe94f' : '#ffffff',
-        hit.isCrit,
-      );
-      if (hit.healed > 0) {
-        playerHp = Math.min(stats.hp, playerHp + hit.healed);
-        pushFloat(`+${hit.healed}`, 0.27, 0.42, '#69f08a');
-      }
-    }
-
-    // Enemy attacks!
-    if (enemy.hp > 0 && enemyAttackAcc >= 1) {
-      enemyAttackAcc -= 1;
-      const hit = calcEnemyHit(stats, enemy);
-      playerHp = Math.max(0, playerHp - hit.damage);
-      events.enemyLunge = 1;
-      events.playerHurt = 1;
-      pushFloat(`-${hit.damage}`, 0.29 + (Math.random() - 0.5) * 0.06, 0.5, '#ff6b81');
-
-      if (hit.thornsDamage > 0) {
-        enemy = { ...enemy, hp: Math.max(0, enemy.hp - hit.thornsDamage) };
-        pushFloat(`刺${hit.thornsDamage}`, 0.72, 0.58, '#ff9f43');
-      }
-    }
-
-    // Handle defeat of player (graceful bounce back to wave 1 of stage)
-    if (playerHp <= 0) {
-      playerHp = stats.hp;
-      enemy = spawnEnemy(nextSave.stage, 1, false);
-      nextSave = { ...nextSave, wave: 1 };
-      lastBanner = '被敲扁啦！重新彈起來回第 1 波～';
-      saveDirty = true;
-    }
-
-    // Handle enemy killed
-    if (enemy.hp <= 0) {
-      // Trigger pixel shatter burst of the defeated enemy!
-      events.deathBurst = {
-        id: burstIdCounter++,
-        mutations: enemy.mutations,
-        isBoss: enemy.isBoss,
-      };
-      events.enemyEnter = 1;
-      events.screenShake = Math.max(events.screenShake, enemy.isBoss ? 0.9 : 0.35);
-
-      const rewards = calcKillRewards(enemy, stats);
-      let newXp = nextSave.xp + rewards.xp;
-      let newLevel = nextSave.level;
-      while (newXp >= getXpToNextLevel(newLevel)) {
-        newXp -= getXpToNextLevel(newLevel);
-        newLevel += 1;
-        lastBanner = `升級！Lv.${newLevel}`;
-      }
-
-      const nextInv = rewards.droppedItem
-        ? [rewards.droppedItem, ...nextSave.inventory].slice(0, 36)
-        : nextSave.inventory;
-
-      if (rewards.droppedItem) {
-        pushFloat(`🎁${rewards.droppedItem.name}`, 0.65, 0.3, '#ffd43b');
-        playDrop();
-      }
-
-      if (enemy.isBoss) {
-        const nextStage = nextSave.stage + 1;
-        pendingDevour = rollDevourChoices(enemy, nextSave.mutations);
-        nextSave = {
-          ...nextSave,
-          stage: nextStage,
-          wave: 1,
-          highestStage: Math.max(nextSave.highestStage, nextStage),
-          gold: nextSave.gold + rewards.gold,
-          dna: nextSave.dna + rewards.dna,
-          xp: newXp,
-          level: newLevel,
-          kills: nextSave.kills + 1,
-          bossKills: nextSave.bossKills + 1,
-          inventory: nextInv,
-        };
-        lastBanner = `擊敗 BOSS！請選擇要吞噬的基因`;
-        events.screenShake = 0.8;
-      } else {
-        const nextWave = nextSave.wave + 1;
-        const spawnBossNow = nextWave > WAVES_PER_STAGE && nextSave.autoBoss;
-        const clampedWave = nextWave > WAVES_PER_STAGE ? WAVES_PER_STAGE : nextWave;
-        nextSave = {
-          ...nextSave,
-          wave: spawnBossNow ? WAVES_PER_STAGE : clampedWave,
-          gold: nextSave.gold + rewards.gold,
-          dna: nextSave.dna + rewards.dna,
-          xp: newXp,
-          level: newLevel,
-          kills: nextSave.kills + 1,
-          inventory: nextInv,
-        };
-        enemy = spawnEnemy(nextSave.stage, spawnBossNow ? WAVES_PER_STAGE : clampedWave, spawnBossNow);
-      }
-      saveDirty = true;
-    }
-
-    setState({
-      save: nextSave,
-      playerHp,
-      playerMaxHp: stats.hp,
-      enemy,
-      events,
-      playerAttackAcc,
-      enemyAttackAcc,
-      regenAcc,
-      pendingDevour,
-      lastBanner,
-    });
-    if (saveDirty) getState().scheduleSave();
   },
 }));

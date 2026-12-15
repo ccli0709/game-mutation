@@ -62,4 +62,14 @@ describe('engine: enemies & combat', () => {
     assert.ok(rewards.gold > 0);
     assert.ok(rewards.droppedItem !== null);
   });
+
+  it('gives elemental shield to stage 20+ bosses and rotating weaknesses to stage 50+ bosses', () => {
+    const boss19 = spawnEnemy(19, 5, true, () => 0.2);
+    const boss20 = spawnEnemy(20, 5, true, () => 0.2);
+    const boss50 = spawnEnemy(50, 5, true, () => 0.2);
+    assert.equal(boss19.maxShield, 0);
+    assert.ok(boss20.maxShield > 0);
+    assert.ok(boss20.shieldElement);
+    assert.ok(boss50.rotatingElements && boss50.rotatingElements.length >= 2);
+  });
 });

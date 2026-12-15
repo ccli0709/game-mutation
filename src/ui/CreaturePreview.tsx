@@ -1,5 +1,10 @@
 import { useEffect, useRef } from 'react';
-import type { EquipSlotLevels, EquippedGear, MutationLoadout } from '../core/schemas.ts';
+import type {
+  EquipSlotLevels,
+  EquippedGear,
+  EyeVariant,
+  MutationLoadout,
+} from '../core/schemas.ts';
 import { getCreatureSprite } from '../renderer/creatureCache.ts';
 
 interface CreaturePreviewProps {
@@ -7,6 +12,8 @@ interface CreaturePreviewProps {
   equipped?: EquippedGear;
   activeHybridPaletteId?: string | null;
   equipSlotLevels?: EquipSlotLevels;
+  eyeVariant?: EyeVariant;
+  translucentBody?: boolean;
   size?: number;
   flipX?: boolean;
   className?: string;
@@ -17,6 +24,8 @@ export function CreaturePreview({
   equipped,
   activeHybridPaletteId = null,
   equipSlotLevels,
+  eyeVariant = 'round',
+  translucentBody = true,
   size = 84,
   flipX = false,
   className,
@@ -35,11 +44,21 @@ export function CreaturePreview({
       flipX,
       activeHybridPaletteId,
       equipSlotLevels,
+      eyeVariant,
+      translucentBody,
     );
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(sprite, 0, 0, canvas.width, canvas.height);
-  }, [mutations, equipped, flipX, activeHybridPaletteId, equipSlotLevels]);
+  }, [
+    mutations,
+    equipped,
+    flipX,
+    activeHybridPaletteId,
+    equipSlotLevels,
+    eyeVariant,
+    translucentBody,
+  ]);
 
   return (
     <canvas

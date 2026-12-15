@@ -1,6 +1,111 @@
 import type { PaletteRamp, ResolvedLayer } from '../core/schemas.ts';
 import { capsule, cuteEye, ellipse, mulberry32, px, rect, shadedBlob } from './pixelUtils.ts';
 
+function drawGlassRimEllipse(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  pal: PaletteRamp,
+  options?: { specArc?: boolean; bounceArc?: boolean; dot?: boolean; lineWidth?: number },
+): void {
+  const { specArc = true, bounceArc = true, dot = true, lineWidth = 1.15 } = options ?? {};
+  ctx.save();
+  ctx.lineCap = 'round';
+
+  // Subtle tinted Fresnel outer edge (no interior fill!)
+  ctx.strokeStyle = pal.accent;
+  ctx.globalAlpha = 0.7;
+  ctx.lineWidth = lineWidth;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Thin crisp white rim reflection
+  ctx.strokeStyle = '#ffffff';
+  ctx.globalAlpha = 0.52;
+  ctx.lineWidth = Math.max(0.6, lineWidth * 0.55);
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, Math.max(0.5, rx - 0.55), Math.max(0.5, ry - 0.55), 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Top-left bright specular arc
+  if (specArc) {
+    ctx.strokeStyle = '#ffffff';
+    ctx.globalAlpha = 0.95;
+    ctx.lineWidth = Math.max(0.9, lineWidth * 1.15);
+    ctx.beginPath();
+    ctx.ellipse(
+      cx,
+      cy,
+      Math.max(0.5, rx - 1.5),
+      Math.max(0.5, ry - 1.5),
+      0,
+      Math.PI * 1.08,
+      Math.PI * 1.52,
+    );
+    ctx.stroke();
+  }
+
+  // Bottom-right subtle bounce reflection arc
+  if (bounceArc) {
+    ctx.strokeStyle = pal.accent;
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = Math.max(0.75, lineWidth * 0.85);
+    ctx.beginPath();
+    ctx.ellipse(
+      cx,
+      cy,
+      Math.max(0.5, rx - 1.3),
+      Math.max(0.5, ry - 1.3),
+      0,
+      Math.PI * 0.14,
+      Math.PI * 0.42,
+    );
+    ctx.stroke();
+  }
+
+  // Tiny specular sparkle dot
+  if (dot) {
+    ctx.globalAlpha = 0.95;
+    ellipse(ctx, cx - rx * 0.62, cy - ry * 0.18, Math.max(0.55, rx * 0.08), Math.max(0.55, ry * 0.08), '#ffffff');
+  }
+
+  ctx.restore();
+}
+
+function drawSlimeEyes(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  variant: 'round' | 'sleepy' | 'star' = 'round',
+): void {
+  if (variant === 'sleepy') {
+    // 2 號夥伴：半睜懶散豎瞳
+    ellipse(ctx, x - 5, y + 1.5, 2.7, 2.0, '#1c1229');
+    ellipse(ctx, x + 5, y + 1.5, 2.7, 2.0, '#1c1229');
+    rect(ctx, x - 8, y - 0.5, 6, 1.4, '#36586e');
+    rect(ctx, x + 2, y - 0.5, 6, 1.4, '#36586e');
+    px(ctx, x - 5.5, y + 1, '#ffffff', 1.4);
+    px(ctx, x + 4.5, y + 1, '#ffffff', 1.4);
+  } else if (variant === 'star') {
+    // 3 號夥伴：星星豆豆眼
+    ellipse(ctx, x - 5, y + 1, 2.9, 2.9, '#1c1229');
+    ellipse(ctx, x + 5, y + 1, 2.9, 2.9, '#1c1229');
+    ellipse(ctx, x - 5, y + 1, 1.2, 2.1, '#ffe94f');
+    ellipse(ctx, x - 5, y + 1, 2.1, 1.2, '#ffe94f');
+    ellipse(ctx, x + 5, y + 1, 1.2, 2.1, '#ffe94f');
+    ellipse(ctx, x + 5, y + 1, 2.1, 1.2, '#ffe94f');
+    px(ctx, x - 6, y - 0.2, '#ffffff', 1);
+    px(ctx, x + 4, y - 0.2, '#ffffff', 1);
+  } else {
+    // 1 號主角：圓亮瞳孔
+    cuteEye(ctx, x - 5, y + 1, 2.7);
+    cuteEye(ctx, x + 5, y + 1, 2.7);
+  }
+}
+
 export function drawLayer(
   ctx: CanvasRenderingContext2D,
   layer: ResolvedLayer,
@@ -75,8 +180,16 @@ export function drawLayer(
 
     // ───────── TAIL ─────────
     case 'tail_pom': {
-      capsule(ctx, x, y, x - 9, y + 1, 2, pal.shadow);
-      shadedBlob(ctx, x - 11, y - 1, 4 + tier * 0.5, 4 + tier * 0.5, pal);
+      if (layer.translucent) {
+        drawGlassRimEllipse(ctx, x - 9, y - 0.5, 3.8 + tier * 0.4, 3.8 + tier * 0.4, pal, {
+          bounceArc: false,
+          dot: false,
+          lineWidth: 0.95,
+        });
+      } else {
+        capsule(ctx, x, y, x - 9, y + 1, 2, pal.shadow);
+        shadedBlob(ctx, x - 11, y - 1, 4 + tier * 0.5, 4 + tier * 0.5, pal);
+      }
       break;
     }
     case 'tail_scorpion': {
@@ -118,8 +231,13 @@ export function drawLayer(
 
     // ───────── LEGS ─────────
     case 'legs_nub': {
-      shadedBlob(ctx, x - 6, y + 2, 4, 3.6, pal);
-      shadedBlob(ctx, x + 6, y + 2, 4, 3.6, pal);
+      if (layer.translucent) {
+        drawGlassRimEllipse(ctx, x - 6, y + 2, 4, 3.5, pal, { bounceArc: false, dot: false, lineWidth: 0.95 });
+        drawGlassRimEllipse(ctx, x + 6, y + 2, 4, 3.5, pal, { bounceArc: false, dot: false, lineWidth: 0.95 });
+      } else {
+        shadedBlob(ctx, x - 6, y + 2, 4, 3.6, pal);
+        shadedBlob(ctx, x + 6, y + 2, 4, 3.6, pal);
+      }
       break;
     }
     case 'legs_insect': {
@@ -163,8 +281,12 @@ export function drawLayer(
 
     // ───────── TORSO ─────────
     case 'torso_blob': {
-      shadedBlob(ctx, x, y, 10, 8.5, pal);
-      ellipse(ctx, x, y + 2, 5.5, 4.2, pal.highlight);
+      if (layer.translucent) {
+        drawGlassRimEllipse(ctx, x, y, 11.2, 9.6, pal, { lineWidth: 1.15 });
+      } else {
+        shadedBlob(ctx, x, y, 10, 8.5, pal);
+        ellipse(ctx, x, y + 2, 5.5, 4.2, pal.highlight);
+      }
       break;
     }
     case 'torso_shell': {
@@ -204,12 +326,15 @@ export function drawLayer(
 
     // ───────── HEAD (HUGE CHIBI!) ─────────
     case 'head_slime': {
-      shadedBlob(ctx, x, y, 14, 12, pal);
-      cuteEye(ctx, x - 5, y + 1, 2.6);
-      cuteEye(ctx, x + 5, y + 1, 2.6);
-      ellipse(ctx, x - 8, y + 4, 2, 1.2, '#ff7fb0');
-      ellipse(ctx, x + 8, y + 4, 2, 1.2, '#ff7fb0');
-      rect(ctx, x - 2, y + 5, 4, 1, '#231630');
+      if (layer.translucent) {
+        drawGlassRimEllipse(ctx, x, y + 2, 14.3, 13.0, pal, { lineWidth: 1.25 });
+      } else {
+        shadedBlob(ctx, x, y, 14, 12, pal);
+      }
+      drawSlimeEyes(ctx, x, y + 1, layer.eyeVariant ?? 'round');
+      ellipse(ctx, x - 8, y + 4.5, 2, 1.2, 'rgba(255, 127, 176, 0.7)');
+      ellipse(ctx, x + 8, y + 4.5, 2, 1.2, 'rgba(255, 127, 176, 0.7)');
+      rect(ctx, x - 2, y + 5.5, 4, 1, '#231630');
       break;
     }
     case 'head_beetle': {
@@ -276,8 +401,13 @@ export function drawLayer(
 
     // ───────── ARMS ─────────
     case 'arms_nub': {
-      shadedBlob(ctx, x - 12, y, 4, 3.6, pal);
-      shadedBlob(ctx, x + 12, y, 4, 3.6, pal);
+      if (layer.translucent) {
+        drawGlassRimEllipse(ctx, x - 12, y, 4, 3.5, pal, { bounceArc: false, dot: false, lineWidth: 0.95 });
+        drawGlassRimEllipse(ctx, x + 12, y, 4, 3.5, pal, { bounceArc: false, dot: false, lineWidth: 0.95 });
+      } else {
+        shadedBlob(ctx, x - 12, y, 4, 3.6, pal);
+        shadedBlob(ctx, x + 12, y, 4, 3.6, pal);
+      }
       break;
     }
     case 'arms_claw': {

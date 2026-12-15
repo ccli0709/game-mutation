@@ -11,6 +11,7 @@ const s = (partial: Partial<Stats>): Stats => ({
   regen: 0,
   lifesteal: 0,
   loot: 0,
+  elemDmg: 0,
   ...partial,
 });
 

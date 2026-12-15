@@ -15,11 +15,14 @@ import {
   saveCatalogOverride,
   type CatalogData,
 } from '../core/catalog.ts';
+import { NON_STARTER_ELEMENTS } from '../core/elements.ts';
 import { FAMILY_META, GENE_DEFS, createStarterLoadout } from '../core/genes.ts';
+import { useGameStore } from '../store/gameStore.ts';
 import { resolveAppearance } from '../core/rules.ts';
 import type { GeneFamily, GeneSlot, MutationLoadout, Rarity, Stats } from '../core/schemas.ts';
 import { getCreatureSprite } from '../renderer/creatureCache.ts';
 import { CreaturePreview } from '../ui/CreaturePreview.tsx';
+import { CodeTag } from '../ui/CodeTag.tsx';
 import './admin.css';
 
 type AdminTab = 'genes' | 'equips' | 'stages' | 'preview';
@@ -46,6 +49,8 @@ function randomLoadout(): MutationLoadout {
 }
 
 export default function AdminView({ onClose }: AdminViewProps) {
+  const showCodeHints = useGameStore((s) => s.showCodeHints);
+  const toggleCodeHints = useGameStore((s) => s.toggleCodeHints);
   const [tab, setTab] = useState<AdminTab>('preview');
   const [catalog, setCatalog] = useState<CatalogData>(() => getDefaultCatalog());
   const [statusMsg, setStatusMsg] = useState<string>('已載入預設設定');
@@ -276,16 +281,53 @@ export default function AdminView({ onClose }: AdminViewProps) {
           </button>
         </div>
         <span className="admin-status">{statusMsg}</span>
+        <div style={{ display: 'flex', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
+          {[19, 20, 49, 50].map((sNum) => (
+            <button
+              key={sNum}
+              type="button"
+              className="admin-chip"
+              onClick={() => {
+                useGameStore.getState().jumpToStage(sNum);
+                setStatusMsg(`已跳至第 ${sNum} 關`);
+              }}
+            >
+              跳第{sNum}關
+            </button>
+          ))}
+          <button
+            type="button"
+            className="admin-chip active"
+            onClick={() => {
+              useGameStore.getState().unlockAllMembers();
+              setStatusMsg('已解鎖全部 3 位史萊姆夥伴！');
+            }}
+          >
+            解鎖全夥伴
+          </button>
+          <button
+            type="button"
+            className={`admin-chip ${showCodeHints ? 'active' : ''}`}
+            onClick={() => {
+              toggleCodeHints();
+              setStatusMsg(!showCodeHints ? '已開啟畫面程式碼標籤（點擊可複製）' : '已關閉畫面程式碼標籤');
+            }}
+            title="切換顯示各畫面對應的程式碼檔案小標籤"
+          >
+            程式碼標籤: {showCodeHints ? '開' : '關'}
+          </button>
+        </div>
       </div>
 
       <main className="admin-main">
+        <CodeTag file={`src/admin/AdminView.tsx`} label={`後台-${tab}`} />
         {tab === 'preview' && (
           <div className="admin-split">
             <section className="admin-pane admin-pane-wide">
               <div className="pane-head">
                 <h2>全部基因 T1 / T2 / T3 矩陣預覽</h2>
                 <div className="admin-filter-row">
-                  {(['all', 'carapace', 'abyss', 'bone', 'void', 'magma', 'starter'] as const).map(
+                  {(['all', ...NON_STARTER_ELEMENTS, 'starter'] as const).map(
                     (f) => (
                       <button
                         key={f}

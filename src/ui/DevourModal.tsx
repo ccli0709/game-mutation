@@ -1,7 +1,8 @@
 import { Dna, Sparkles } from 'lucide-react';
 import { FAMILY_META, getGeneDef } from '../core/genes.ts';
 import type { DevourChoice, MutationLoadout } from '../core/schemas.ts';
-import { useGameStore } from '../store/gameStore.ts';
+import { getActiveMember, useGameStore } from '../store/gameStore.ts';
+import { CodeTag } from './CodeTag.tsx';
 import { CreaturePreview } from './CreaturePreview.tsx';
 
 export function DevourModal() {
@@ -11,6 +12,7 @@ export function DevourModal() {
   const skipDevour = useGameStore((s) => s.skipDevour);
 
   if (!choices) return null;
+  const active = getActiveMember(save);
 
   const slotLabel: Record<string, string> = {
     head: '頭部',
@@ -25,7 +27,7 @@ export function DevourModal() {
   const handlePreview = (choice: DevourChoice): MutationLoadout => {
     const gene = getGeneDef(choice.geneId);
     return {
-      ...save.mutations,
+      ...active.mutations,
       [gene.slot]: {
         geneId: gene.id,
         tier: choice.nextTier,
@@ -38,17 +40,18 @@ export function DevourModal() {
   return (
     <div className="modal-backdrop">
       <div className="modal-card devour-modal">
+        <CodeTag file="src/ui/DevourModal.tsx" label="BOSS吞噬彈窗" />
         <div className="modal-title">
           <Dna size={20} />
-          <span>BOSS 基因吞噬！選一個長上去</span>
+          <span>BOSS 基因吞噬！（裝給「{active.name}」／全隊共享庫）</span>
         </div>
-        <p className="modal-sub">下方為吞噬後的即時外觀預覽，重複基因會直接進化！</p>
+        <p className="modal-sub">下方為吞噬後的即時外觀預覽，重複基因直接升階！</p>
 
         <div className="devour-grid">
           {choices.map((choice) => {
             const gene = getGeneDef(choice.geneId);
             const fam = FAMILY_META[gene.family];
-            const isSlotLocked = save.lockedGeneSlots.includes(gene.slot);
+            const isSlotLocked = active.lockedGeneSlots.includes(gene.slot);
             const previewMut = handlePreview(choice);
             return (
               <button
@@ -61,9 +64,10 @@ export function DevourModal() {
                 <div className="devour-preview-wrap">
                   <CreaturePreview
                     mutations={previewMut}
-                    equipped={save.equipped}
-                    activeHybridPaletteId={save.activeHybridPaletteId}
-                    equipSlotLevels={save.equipSlotLevels}
+                    equipped={active.equipped}
+                    activeHybridPaletteId={active.activeHybridPaletteId}
+                    equipSlotLevels={active.equipSlotLevels}
+                    eyeVariant={active.eyeVariant}
                     size={76}
                   />
                   {choice.isUpgrade && (
@@ -82,7 +86,7 @@ export function DevourModal() {
                   <div className="devour-slot-row">
                     部位：{slotLabel[gene.slot] ?? gene.slot} · T{choice.nextTier}
                     {isSlotLocked && (
-                      <span style={{ color: '#ffd43b', marginLeft: 6 }}>🔒 已鎖定槽位</span>
+                      <span style={{ color: '#ffd43b', marginLeft: 6 }}>🔒 僅收進共享庫</span>
                     )}
                   </div>
                   <div className="devour-desc">{gene.description}</div>

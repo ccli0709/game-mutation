@@ -1,3 +1,4 @@
+import { NON_STARTER_ELEMENTS } from './elements.ts';
 import { getEquipDef } from './equips.ts';
 import { FAMILY_META, FAMILY_PALETTES, getGeneDef } from './genes.ts';
 import { HYBRID_PALETTE_MAP } from './hybrids.ts';
@@ -10,6 +11,7 @@ import {
   type EquipSlot,
   type EquipSlotLevels,
   type EquippedGear,
+  type EyeVariant,
   type GeneFamily,
   type GeneSlot,
   type HiddenEquipInfo,
@@ -18,6 +20,7 @@ import {
   type ResolvedAppearance,
   type ResolvedLayer,
   type Stats,
+  type TeamReaction,
 } from './schemas.ts';
 
 export const DEFAULT_SLOT_LEVELS: EquipSlotLevels = {
@@ -90,6 +93,7 @@ export function emptyStats(): Stats {
     regen: 0,
     lifesteal: 0,
     loot: 0,
+    elemDmg: 0,
   };
 }
 
@@ -104,29 +108,42 @@ export function addStats(target: Stats, source: Stats, mult = 1): void {
   target.regen += source.regen * mult;
   target.lifesteal += source.lifesteal * mult;
   target.loot += source.loot * mult;
+  target.elemDmg += (source.elemDmg ?? 0) * mult;
+}
+
+export function getPrimaryElement(mutations: MutationLoadout): GeneFamily {
+  const counts = new Map<GeneFamily, number>();
+  for (const slot of Object.keys(mutations) as GeneSlot[]) {
+    const def = getGeneDef(mutations[slot].geneId);
+    if (def.family === 'starter') continue;
+    // arms (屬性攻擊) and skin (果凍光暈) weigh slightly more on ties
+    const weight = slot === 'arms' ? 1.25 : slot === 'skin' ? 1.1 : 1;
+    counts.set(def.family, (counts.get(def.family) ?? 0) + weight);
+  }
+  let best: GeneFamily = 'starter';
+  let bestScore = 0;
+  for (const [fam, score] of counts.entries()) {
+    if (score > bestScore) {
+      bestScore = score;
+      best = fam;
+    }
+  }
+  return best;
 }
 
 export function computeSynergies(mutations: MutationLoadout): ActiveSynergy[] {
-  const counts: Record<GeneFamily, number> = {
-    starter: 0,
-    carapace: 0,
-    abyss: 0,
-    bone: 0,
-    void: 0,
-    magma: 0,
-  };
+  const counts: Partial<Record<GeneFamily, number>> = {};
 
   for (const slot of Object.keys(mutations) as GeneSlot[]) {
     const def = getGeneDef(mutations[slot].geneId);
-    counts[def.family] += 1;
+    counts[def.family] = (counts[def.family] ?? 0) + 1;
   }
 
   const active: ActiveSynergy[] = [];
-  const familyKeys: GeneFamily[] = ['carapace', 'abyss', 'bone', 'void', 'magma'];
   let distinctNonStarter = 0;
 
-  for (const fam of familyKeys) {
-    const c = counts[fam];
+  for (const fam of NON_STARTER_ELEMENTS) {
+    const c = counts[fam] ?? 0;
     if (c > 0) distinctNonStarter += 1;
     if (c < 2) continue;
 
@@ -135,31 +152,51 @@ export function computeSynergies(mutations: MutationLoadout): ActiveSynergy[] {
     const bonus = emptyStats();
     let desc = '';
 
-    if (fam === 'carapace') {
+    if (fam === 'earth') {
       bonus.def = Math.round(12 * mult);
       bonus.thorns = Math.round(10 * mult);
       bonus.hp = Math.round(55 * mult);
       desc = `防禦+${bonus.def} 反傷+${bonus.thorns}`;
-    } else if (fam === 'abyss') {
-      bonus.spd = Number((0.28 * mult).toFixed(2));
+    } else if (fam === 'water') {
+      bonus.spd = Number((0.26 * mult).toFixed(2));
       bonus.regen = Number((6 * mult).toFixed(1));
       bonus.loot = Number((0.12 * mult).toFixed(2));
       desc = `攻速+${Math.round(bonus.spd * 100)}% 回復+${bonus.regen}`;
-    } else if (fam === 'bone') {
+    } else if (fam === 'wood') {
+      bonus.hp = Math.round(80 * mult);
+      bonus.regen = Number((8 * mult).toFixed(1));
+      bonus.def = Math.round(6 * mult);
+      desc = `生命+${bonus.hp} 回復+${bonus.regen}`;
+    } else if (fam === 'wind') {
+      bonus.spd = Number((0.32 * mult).toFixed(2));
       bonus.crit = Number((0.08 * mult).toFixed(2));
+      bonus.atk = Math.round(10 * mult);
+      desc = `攻速+${Math.round(bonus.spd * 100)}% 暴擊+${Math.round(bonus.crit * 100)}%`;
+    } else if (fam === 'bone') {
+      bonus.crit = Number((0.09 * mult).toFixed(2));
       bonus.critDmg = Number((0.25 * mult).toFixed(2));
       bonus.atk = Math.round(14 * mult);
       desc = `暴擊+${Math.round(bonus.crit * 100)}% 暴傷+${Math.round(bonus.critDmg * 100)}%`;
-    } else if (fam === 'void') {
+    } else if (fam === 'dark') {
       bonus.lifesteal = Number((0.05 * mult).toFixed(2));
-      bonus.critDmg = Number((0.3 * mult).toFixed(2));
+      bonus.critDmg = Number((0.28 * mult).toFixed(2));
       bonus.atk = Math.round(16 * mult);
       desc = `吸血+${Math.round(bonus.lifesteal * 100)}% 暴傷+${Math.round(bonus.critDmg * 100)}%`;
-    } else if (fam === 'magma') {
+    } else if (fam === 'light') {
+      bonus.atk = Math.round(18 * mult);
+      bonus.regen = Number((5 * mult).toFixed(1));
+      bonus.elemDmg = Number((0.12 * mult).toFixed(2));
+      desc = `攻擊+${bonus.atk} 元素傷+${Math.round(bonus.elemDmg * 100)}%`;
+    } else if (fam === 'poison') {
+      bonus.atk = Math.round(14 * mult);
+      bonus.loot = Number((0.16 * mult).toFixed(2));
+      bonus.thorns = Math.round(10 * mult);
+      desc = `攻擊+${bonus.atk} 掉寶+${Math.round(bonus.loot * 100)}%`;
+    } else if (fam === 'fire') {
       bonus.atk = Math.round(22 * mult);
       bonus.thorns = Math.round(12 * mult);
-      bonus.hp = Math.round(35 * mult);
-      desc = `攻擊+${bonus.atk} 反傷+${bonus.thorns}`;
+      bonus.elemDmg = Number((0.14 * mult).toFixed(2));
+      desc = `攻擊+${bonus.atk} 元素傷+${Math.round(bonus.elemDmg * 100)}%`;
     }
 
     active.push({
@@ -174,7 +211,7 @@ export function computeSynergies(mutations: MutationLoadout): ActiveSynergy[] {
     });
   }
 
-  // Anti-meta fun bonus: Chimera synergy for 4+ distinct families!
+  // 反套路彩蛋：混種畸變（單隻 4/5 種以上不同元素）
   if (distinctNonStarter >= 4) {
     const tier = distinctNonStarter >= 5 ? 2 : 1;
     const bonus = emptyStats();
@@ -200,6 +237,7 @@ export function computeSynergies(mutations: MutationLoadout): ActiveSynergy[] {
 export interface ComputedStatsResult {
   stats: Stats;
   synergies: ActiveSynergy[];
+  primaryElement: GeneFamily;
   dps: number;
   power: number;
 }
@@ -210,9 +248,10 @@ export function computeTotalStats(
   level: number,
   equipSlotLevels: EquipSlotLevels = DEFAULT_SLOT_LEVELS,
   activeHybridPaletteId: string | null = null,
+  teamReactions: TeamReaction[] = [],
+  teamBackAuraBonus: Stats | null = null,
 ): ComputedStatsResult {
   const total = emptyStats();
-  // Base chibi stats
   total.hp = 120 + (level - 1) * 28;
   total.atk = 14 + (level - 1) * 4;
   total.def = 4 + (level - 1) * 1.4;
@@ -228,8 +267,7 @@ export function computeTotalStats(
     addStats(total, def.stats, mult);
   }
 
-  // Equipment (always applied even if visual is hidden by gene override!)
-  // Multiplied by permanent Equip Slot Level!
+  // Personal equipment (6 slots) * Personal slot upgrade level
   for (const slot of ALL_EQUIP_SLOTS) {
     const item = equipped[slot];
     if (item) {
@@ -237,11 +275,35 @@ export function computeTotalStats(
     }
   }
 
-  // Synergies
+  // Personal synergies
   const synergies = computeSynergies(mutations);
   for (const syn of synergies) {
     addStats(total, syn.bonus, 1);
   }
+
+  // Squad back-slot aura bonus
+  if (teamBackAuraBonus) {
+    addStats(total, teamBackAuraBonus, 1);
+  }
+
+  // Squad element reactions
+  let atkMult = 1;
+  let spdMult = 1;
+  let hpMult = 1;
+  for (const r of teamReactions) {
+    atkMult += r.atkMult;
+    spdMult += r.spdMult;
+    hpMult += r.hpMult;
+    total.crit += r.critBonus;
+    total.critDmg += r.critDmgBonus;
+    total.regen += r.regenBonus;
+    total.lifesteal += r.lifestealBonus;
+    total.loot += r.lootBonus;
+  }
+
+  total.atk *= atkMult;
+  total.spd *= spdMult;
+  total.hp *= hpMult;
 
   // Hybrid palette bonus (+5% all stats!)
   if (activeHybridPaletteId && HYBRID_PALETTE_MAP[activeHybridPaletteId]) {
@@ -255,6 +317,7 @@ export function computeTotalStats(
     total.regen *= 1.05;
     total.lifesteal *= 1.05;
     total.loot *= 1.05;
+    total.elemDmg *= 1.05;
   }
 
   total.hp = Math.round(total.hp);
@@ -267,14 +330,28 @@ export function computeTotalStats(
   total.regen = Number(total.regen.toFixed(1));
   total.lifesteal = Number(Math.min(0.45, total.lifesteal).toFixed(2));
   total.loot = Number(total.loot.toFixed(2));
+  total.elemDmg = Number(total.elemDmg.toFixed(2));
 
-  const avgHit = total.atk * (1 - total.crit + total.crit * total.critDmg);
+  const primaryElement = getPrimaryElement(mutations);
+  const avgHit = total.atk * (1 + total.elemDmg * 0.5) * (1 - total.crit + total.crit * total.critDmg);
   const dps = Math.round(avgHit * total.spd);
   const power = Math.round(
     dps * 2.2 + total.hp * 0.45 + total.def * 3.5 + total.thorns * 2.4 + total.regen * 5,
   );
 
-  return { stats: total, synergies, dps, power };
+  return { stats: total, synergies, primaryElement, dps, power };
+}
+
+export function computeTeamBackAura(squadMutations: MutationLoadout[]): Stats {
+  const aura = emptyStats();
+  for (const mutations of squadMutations) {
+    const backState = mutations.back;
+    const def = getGeneDef(backState.geneId);
+    if (def.family === 'starter') continue;
+    // Share 25% of back gene stats as a team aura!
+    addStats(aura, def.stats, 0.25 * (TIER_MULT[backState.tier] ?? 1));
+  }
+  return aura;
 }
 
 export function resolveAppearance(
@@ -282,6 +359,8 @@ export function resolveAppearance(
   equipped: EquippedGear,
   activeHybridPaletteId: string | null = null,
   equipSlotLevels: EquipSlotLevels = DEFAULT_SLOT_LEVELS,
+  eyeVariant: EyeVariant = 'round',
+  translucentBody = true,
 ): ResolvedAppearance {
   const skinDef = getGeneDef(mutations.skin.geneId);
   const torsoDef = getGeneDef(mutations.torso.geneId);
@@ -291,7 +370,6 @@ export function resolveAppearance(
     : (skinDef.palette ?? FAMILY_PALETTES[skinDef.family] ?? FAMILY_PALETTES.starter);
   const skinPattern = hybrid ? hybrid.skinPattern : (skinDef.skinPattern ?? 'smooth');
 
-  // Collect visual overrides from equipped genes
   const hiddenMap = new Map<EquipSlot, string>();
   for (const slot of Object.keys(mutations) as GeneSlot[]) {
     const def = getGeneDef(mutations[slot].geneId);
@@ -304,7 +382,6 @@ export function resolveAppearance(
     }
   }
 
-  // Base socket coordinates on a 64x64 chibi logical canvas
   const sockets: Record<GeneSlot | EquipSlot, { x: number; y: number }> = {
     back: { x: 32, y: 38 },
     tail: { x: 24, y: 46 },
@@ -321,13 +398,9 @@ export function resolveAppearance(
     shoes: { x: 32, y: 54 },
   };
 
-  // Slight rig adaptation by torso gene
   if (torsoDef.drawKind === 'torso_shell') {
     sockets.weapon.x = 51;
     sockets.head.y = 25;
-  } else if (torsoDef.drawKind === 'torso_jelly') {
-    sockets.head.y = 22;
-    sockets.legs.y = 50;
   } else if (torsoDef.drawKind === 'torso_magma') {
     sockets.weapon.x = 50;
     sockets.back.y = 36;
@@ -362,6 +435,11 @@ export function resolveAppearance(
       zIndex,
       anchor: sockets[slot],
       rarity: def.rarity,
+      eyeVariant: slot === 'head' ? eyeVariant : undefined,
+      translucent:
+        translucentBody &&
+        (slot === 'torso' || slot === 'head' || slot === 'arms' || slot === 'legs' || slot === 'tail') &&
+        def.family === 'starter',
     });
   }
 
@@ -379,15 +457,15 @@ export function resolveAppearance(
     const eqDef = getEquipDef(item.defId);
     let zIndex = 70;
     if (eqSlot === 'cape') {
-      zIndex = 8; // behind back/torso like wings & capes!
+      zIndex = 8;
     } else if (eqSlot === 'shoes') {
-      zIndex = 34; // right over legs!
+      zIndex = 34;
     } else if (eqSlot === 'armor') {
       zIndex = eqDef.drawKind === 'equip_cape' ? 15 : 45;
     } else if (eqSlot === 'relic') {
       zIndex = 55;
     } else if (eqSlot === 'hat') {
-      zIndex = 58; // right on top of the big chibi head!
+      zIndex = 58;
     }
 
     layers.push({
@@ -410,10 +488,11 @@ export function resolveAppearance(
   const synergies = computeSynergies(mutations);
   const auraColors = synergies.map((s) => s.color);
   const chimeraGlitch = synergies.some((s) => s.family === 'chimera');
+  const primaryElement = getPrimaryElement(mutations);
 
   let floatingEyes = 0;
-  if (mutations.head.geneId === 'void_head') floatingEyes += mutations.head.tier;
-  if (mutations.back.geneId === 'void_back') floatingEyes += 1;
+  if (mutations.head.geneId === 'dark_head') floatingEyes += mutations.head.tier;
+  if (mutations.back.geneId === 'dark_back') floatingEyes += 1;
   if (chimeraGlitch) floatingEyes += 2;
 
   return {
@@ -426,16 +505,18 @@ export function resolveAppearance(
     floatingEyes,
     hybridActive: Boolean(hybrid),
     equipGlowColor: getEquipMilestoneGlow(equipSlotLevels),
+    eyeVariant,
+    translucentBody,
+    primaryElement,
   };
 }
 
 export function rollDevourChoices(
   boss: EnemyEntity,
-  currentMutations: MutationLoadout,
+  geneCollection: Record<string, MutationSlotState>,
   rng: () => number = Math.random,
 ): DevourChoice[] {
   const slots: GeneSlot[] = ['head', 'torso', 'arms', 'legs', 'back', 'tail', 'skin'];
-  // Shuffle slots
   for (let i = slots.length - 1; i > 0; i -= 1) {
     const j = Math.floor(rng() * (i + 1));
     [slots[i], slots[j]] = [slots[j], slots[i]];
@@ -444,14 +525,13 @@ export function rollDevourChoices(
   const picked = slots.slice(0, 3);
   return picked.map((slot, idx) => {
     const geneId = boss.mutations[slot].geneId;
-    const owned = currentMutations[slot];
-    const isSame = owned.geneId === geneId;
-    const currentTier = isSame ? owned.tier : 0;
+    const owned = geneCollection[geneId];
+    const currentTier = owned ? owned.tier : 0;
     const nextTier = Math.min(3, currentTier + 1);
     return {
       id: `devour_${idx}_${geneId}`,
       geneId,
-      isUpgrade: isSame && owned.tier < 3,
+      isUpgrade: Boolean(owned && owned.tier < 3),
       currentTier,
       nextTier,
       seed: boss.mutations[slot].seed + Math.floor(rng() * 50),

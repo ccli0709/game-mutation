@@ -2,13 +2,36 @@ import { z } from 'zod';
 
 export const GeneFamilySchema = z.enum([
   'starter',
-  'carapace',
-  'abyss',
+  'fire',
+  'water',
+  'wood',
+  'earth',
+  'wind',
+  'light',
+  'dark',
+  'poison',
   'bone',
-  'void',
-  'magma',
 ]);
 export type GeneFamily = z.infer<typeof GeneFamilySchema>;
+
+export const ElementTypeSchema = z.enum([
+  'fire',
+  'water',
+  'wood',
+  'earth',
+  'wind',
+  'light',
+  'dark',
+  'poison',
+  'bone',
+]);
+export type ElementType = z.infer<typeof ElementTypeSchema>;
+
+export const EyeVariantSchema = z.enum(['round', 'sleepy', 'star']);
+export type EyeVariant = z.infer<typeof EyeVariantSchema>;
+
+export const SquadRoleSchema = z.enum(['front', 'back']);
+export type SquadRole = z.infer<typeof SquadRoleSchema>;
 
 export const GeneSlotSchema = z.enum([
   'head',
@@ -72,6 +95,7 @@ export const StatsSchema = z.object({
   regen: z.number().default(0),
   lifesteal: z.number().default(0),
   loot: z.number().default(0),
+  elemDmg: z.number().default(0),
 });
 export type Stats = z.infer<typeof StatsSchema>;
 
@@ -145,6 +169,31 @@ export const EquippedGearSchema = z.object({
 });
 export type EquippedGear = z.infer<typeof EquippedGearSchema>;
 
+export const EquipSlotLevelsSchema = z.object({
+  weapon: z.number().int().min(1).default(1),
+  armor: z.number().int().min(1).default(1),
+  relic: z.number().int().min(1).default(1),
+  hat: z.number().int().min(1).default(1),
+  cape: z.number().int().min(1).default(1),
+  shoes: z.number().int().min(1).default(1),
+});
+export type EquipSlotLevels = z.infer<typeof EquipSlotLevelsSchema>;
+
+export const SlimeMemberSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  eyeVariant: EyeVariantSchema,
+  unlocked: z.boolean().default(false),
+  unlockStage: z.number().int().min(0).default(0),
+  role: SquadRoleSchema.default('back'),
+  mutations: MutationLoadoutSchema,
+  equipped: EquippedGearSchema,
+  equipSlotLevels: EquipSlotLevelsSchema,
+  lockedGeneSlots: z.array(GeneSlotSchema).default([]),
+  activeHybridPaletteId: z.string().nullable().default(null),
+});
+export type SlimeMember = z.infer<typeof SlimeMemberSchema>;
+
 export const ActiveSynergySchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -156,6 +205,23 @@ export const ActiveSynergySchema = z.object({
   bonus: StatsSchema,
 });
 export type ActiveSynergy = z.infer<typeof ActiveSynergySchema>;
+
+export const TeamReactionSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  elements: z.array(GeneFamilySchema),
+  color: z.string(),
+  description: z.string(),
+  atkMult: z.number().default(0),
+  spdMult: z.number().default(0),
+  hpMult: z.number().default(0),
+  critBonus: z.number().default(0),
+  critDmgBonus: z.number().default(0),
+  regenBonus: z.number().default(0),
+  lifestealBonus: z.number().default(0),
+  lootBonus: z.number().default(0),
+});
+export type TeamReaction = z.infer<typeof TeamReactionSchema>;
 
 export const SocketPointSchema = z.object({
   x: z.number(),
@@ -176,6 +242,8 @@ export const ResolvedLayerSchema = z.object({
   color: z.string().optional(),
   accent: z.string().optional(),
   rarity: RaritySchema.optional(),
+  eyeVariant: EyeVariantSchema.optional(),
+  translucent: z.boolean().optional(),
 });
 export type ResolvedLayer = z.infer<typeof ResolvedLayerSchema>;
 
@@ -195,6 +263,9 @@ export const ResolvedAppearanceSchema = z.object({
   floatingEyes: z.number().int(),
   hybridActive: z.boolean().default(false),
   equipGlowColor: z.string().optional(),
+  eyeVariant: EyeVariantSchema.default('round'),
+  translucentBody: z.boolean().default(true),
+  primaryElement: GeneFamilySchema.default('starter'),
 });
 export type ResolvedAppearance = z.infer<typeof ResolvedAppearanceSchema>;
 
@@ -220,6 +291,10 @@ export const EnemyEntitySchema = z.object({
   maxHp: z.number(),
   atk: z.number(),
   def: z.number(),
+  shield: z.number().default(0),
+  maxShield: z.number().default(0),
+  shieldElement: GeneFamilySchema.optional(),
+  rotatingElements: z.array(GeneFamilySchema).optional(),
   mutations: MutationLoadoutSchema,
   seed: z.number().int(),
 });
@@ -234,23 +309,13 @@ export const OfflineRewardSchema = z.object({
 });
 export type OfflineReward = z.infer<typeof OfflineRewardSchema>;
 
-export const EquipSlotLevelsSchema = z.object({
-  weapon: z.number().int().min(1).default(1),
-  armor: z.number().int().min(1).default(1),
-  relic: z.number().int().min(1).default(1),
-  hat: z.number().int().min(1).default(1),
-  cape: z.number().int().min(1).default(1),
-  shoes: z.number().int().min(1).default(1),
-});
-export type EquipSlotLevels = z.infer<typeof EquipSlotLevelsSchema>;
-
 export const GameSaveDataSchema = z.object({
-  version: z.literal(1).default(1),
+  version: z.literal(2).default(2),
   stage: z.number().int().min(1).default(1),
   wave: z.number().int().min(1).default(1),
   highestStage: z.number().int().min(1).default(1),
   gold: z.number().min(0).default(0),
-  dna: z.number().min(0).default(0),
+  dna: z.number().min(0).default(10),
   level: z.number().int().min(1).default(1),
   xp: z.number().min(0).default(0),
   autoBoss: z.boolean().default(false),
@@ -259,19 +324,9 @@ export const GameSaveDataSchema = z.object({
   vibrateEnabled: z.boolean().default(true),
   kills: z.number().int().min(0).default(0),
   bossKills: z.number().int().min(0).default(0),
-  mutations: MutationLoadoutSchema,
-  equipped: EquippedGearSchema,
-  equipSlotLevels: EquipSlotLevelsSchema.default({
-    weapon: 1,
-    armor: 1,
-    relic: 1,
-    hat: 1,
-    cape: 1,
-    shoes: 1,
-  }),
-  lockedGeneSlots: z.array(GeneSlotSchema).default([]),
+  activeMemberId: z.string().default('slime_1'),
+  squad: z.array(SlimeMemberSchema).length(3),
   unlockedHybrids: z.array(z.string()).default([]),
-  activeHybridPaletteId: z.string().nullable().default(null),
   inventory: z.array(EquipItemSchema).default([]),
   discoveredGenes: z.array(z.string()).default([]),
   geneCollection: z.record(z.string(), MutationSlotStateSchema).default({}),

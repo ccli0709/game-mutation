@@ -1,9 +1,11 @@
 import { EyeOff, Shirt } from 'lucide-react';
 import { useEffect, useRef } from 'react';
+import { FAMILY_META } from '../core/genes.ts';
 import type { EquippedGear } from '../core/schemas.ts';
 import { getStageTheme } from '../engine/enemies.ts';
 import { getCreatureSprite } from '../renderer/creatureCache.ts';
-import { useGameStore } from '../store/gameStore.ts';
+import { getActiveMember, useGameStore } from '../store/gameStore.ts';
+import { CodeTag } from './CodeTag.tsx';
 
 const EMPTY_GEAR: EquippedGear = {
   weapon: null,
@@ -91,11 +93,14 @@ export function BattleStage() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const save = useGameStore((s) => s.save);
   const enemy = useGameStore((s) => s.enemy);
-  const playerHp = useGameStore((s) => s.playerHp);
-  const playerMaxHp = useGameStore((s) => s.playerMaxHp);
+  const memberHp = useGameStore((s) => s.memberHp);
+  const memberMaxHp = useGameStore((s) => s.memberMaxHp);
   const lastBanner = useGameStore((s) => s.lastBanner);
   const toggleShowEquipVisual = useGameStore((s) => s.toggleShowEquipVisual);
   const theme = getStageTheme(save.stage);
+  const activeMember = getActiveMember(save);
+  const activeHp = memberHp[activeMember.id] ?? 0;
+  const activeMaxHp = memberMaxHp[activeMember.id] ?? 1;
 
   useEffect(() => {
     let raf = 0;
@@ -209,131 +214,140 @@ export function BattleStage() {
             ctx.stroke();
           }
 
-          // Prepare sprites (respect showEquipVisual toggle without affecting stats!)
-          const { canvas: pSprite, appearance: pApp } = getCreatureSprite(
-            st.save.mutations,
-            st.save.showEquipVisual ? st.save.equipped : EMPTY_GEAR,
-            false,
-            st.save.activeHybridPaletteId,
-            st.save.equipSlotLevels,
-          );
+          const groundY = h * 0.76;
+          const basePSize = Math.round(Math.min(w * 0.42, h * 0.56));
+          const unlockedSquad = st.save.squad.filter((m) => m.unlocked);
+          const pSize = unlockedSquad.length === 1 ? basePSize : Math.round(basePSize * (unlockedSquad.length === 2 ? 0.8 : 0.7));
+
+          // Triangle / front-back formation positions
+          const getSlotPos = (idx: number, role: 'front' | 'back') => {
+            if (unlockedSquad.length === 1) return { x: w * 0.27, y: groundY };
+            if (unlockedSquad.length === 2) {
+              return role === 'front' || idx === 0
+                ? { x: w * 0.34, y: groundY + 4 }
+                : { x: w * 0.16, y: groundY - 10 };
+            }
+            if (idx === 0) return { x: w * 0.36, y: groundY + 6 };
+            if (idx === 1) return { x: w * 0.18, y: groundY - 18 };
+            return { x: w * 0.14, y: groundY + 12 };
+          };
+
           const { canvas: eSprite } = getCreatureSprite(
             st.enemy.mutations,
-            {
-              weapon: null,
-              armor: null,
-              relic: null,
-              hat: null,
-              cape: null,
-              shoes: null,
-            },
+            EMPTY_GEAR,
             true,
+            null,
+            undefined,
+            'round',
+            false,
           );
 
-          const groundY = h * 0.76;
+          // Draw unlocked slimes back-to-front
+          const orderedSquad = [...unlockedSquad].sort((a, b) => (a.role === 'back' ? -1 : 1) - (b.role === 'back' ? -1 : 1));
+          for (const member of orderedSquad) {
+            const origIdx = unlockedSquad.findIndex((m) => m.id === member.id);
+            const pos = getSlotPos(origIdx, member.role);
+            const isEditing = member.id === st.save.activeMemberId;
+            const hpVal = st.memberHp[member.id] ?? 0;
+            const maxVal = Math.max(1, st.memberMaxHp[member.id] ?? 1);
+            const isDown = hpVal <= 0;
+            const bob = Math.sin(t * 5.2 + origIdx * 1.4) * 4;
+            const squashX = 1 + Math.sin(t * 5.2 + origIdx * 1.4) * 0.03 + ev.playerLunge * 0.12;
+            const squashY = 1 - Math.sin(t * 5.2 + origIdx * 1.4) * 0.03 - ev.playerLunge * 0.07;
+            const mx = pos.x + (isDown ? 0 : Math.sin(ev.playerLunge * Math.PI) * (member.role === 'front' ? 28 : 16));
+            const my = pos.y;
 
-          // PLAYER transform & animation
-          const pSize = Math.round(Math.min(w * 0.42, h * 0.56));
-          const pBob = Math.sin(t * 5.2) * 4;
-          const pSquashX = 1 + Math.sin(t * 5.2) * 0.03 + ev.playerLunge * 0.14;
-          const pSquashY = 1 - Math.sin(t * 5.2) * 0.03 - ev.playerLunge * 0.08;
-          const pX = w * 0.27 + Math.sin(ev.playerLunge * Math.PI) * 34;
+            const { canvas: mSprite, appearance: mApp } = getCreatureSprite(
+              member.mutations,
+              st.save.showEquipVisual ? member.equipped : EMPTY_GEAR,
+              false,
+              member.activeHybridPaletteId,
+              member.equipSlotLevels,
+              member.eyeVariant,
+              true,
+            );
 
-          // Player shadow
-          ctx.fillStyle = 'rgba(20, 8, 36, 0.32)';
-          ctx.beginPath();
-          ctx.ellipse(pX, groundY + 2, pSize * 0.34, 9, 0, 0, Math.PI * 2);
-          ctx.fill();
+            // Ground shadow
+            ctx.fillStyle = 'rgba(20, 8, 36, 0.28)';
+            ctx.beginPath();
+            ctx.ellipse(mx, my + 2, pSize * 0.34, 8, 0, 0, Math.PI * 2);
+            ctx.fill();
 
-          // Synergy aura rings under player
-          if (pApp.auraColors.length > 0) {
-            pApp.auraColors.slice(0, 2).forEach((color, idx) => {
-              const pulse = 1 + Math.sin(t * 4 + idx * 2) * 0.08;
-              ctx.strokeStyle = `${color}cc`;
+            // Active editing highlight ring
+            if (isEditing) {
+              ctx.strokeStyle = 'rgba(255, 226, 106, 0.92)';
               ctx.lineWidth = 3;
               ctx.beginPath();
-              ctx.ellipse(
-                pX,
-                groundY + 2,
-                pSize * (0.38 + idx * 0.09) * pulse,
-                11 + idx * 3,
-                0,
-                0,
-                Math.PI * 2,
-              );
+              ctx.ellipse(mx, my + 2, pSize * 0.44 + Math.sin(t * 5) * 2, 11, 0, 0, Math.PI * 2);
               ctx.stroke();
-            });
-          }
-
-          // Equipment slot milestone glow ring (Lv.10 blue / Lv.25 gold / Lv.50 rainbow)
-          if (pApp.equipGlowColor) {
-            const gRad = pSize * (0.46 + Math.sin(t * 6) * 0.03);
-            ctx.save();
-            ctx.strokeStyle = `${pApp.equipGlowColor}aa`;
-            ctx.lineWidth = 4;
-            ctx.setLineDash([8, 6]);
-            ctx.beginPath();
-            ctx.arc(pX, groundY - pSize * 0.44, gRad, t * 1.4, t * 1.4 + Math.PI * 2);
-            ctx.stroke();
-            ctx.restore();
-          }
-
-          // Hybrid palette sparkles!
-          if (pApp.hybridActive) {
-            for (let i = 0; i < 6; i += 1) {
-              const a = t * 1.8 + (i * Math.PI * 2) / 6;
-              const sx = pX + Math.cos(a) * (pSize * 0.44);
-              const sy = groundY - pSize * 0.44 + Math.sin(a * 1.7) * (pSize * 0.3);
-              ctx.fillStyle = i % 2 === 0 ? pApp.palette.accent : '#ffffff';
-              ctx.fillRect(sx - 2, sy - 2, 4, 4);
             }
-          }
 
-          // Transform burst ring when mutating or equipping!
-          if (ev.transformFlash > 0.02) {
-            const rad = (1 - ev.transformFlash) * pSize * 0.85 + 16;
-            ctx.strokeStyle = `rgba(255, 240, 100, ${ev.transformFlash})`;
-            ctx.lineWidth = 6 * ev.transformFlash;
-            ctx.beginPath();
-            ctx.arc(pX, groundY - pSize * 0.45, rad, 0, Math.PI * 2);
-            ctx.stroke();
-          }
-
-          // Draw player sprite (smooth die-cut vinyl sticker!)
-          ctx.save();
-          ctx.imageSmoothingEnabled = true;
-          ctx.translate(pX, groundY + pBob);
-          ctx.scale(pSquashX, pSquashY);
-          // Chimera RGB glitch jitter
-          if (pApp.chimeraGlitch && Math.sin(t * 19) > 0.86) {
-            ctx.globalAlpha = 0.55;
-            ctx.drawImage(pSprite, -pSize / 2 - 4, -pSize + 8, pSize, pSize);
-            ctx.drawImage(pSprite, -pSize / 2 + 4, -pSize + 8, pSize, pSize);
-            ctx.globalAlpha = 1;
-          }
-          if (ev.playerHurt > 0.3) {
-            ctx.filter = 'brightness(1.8) saturate(0.4)';
-          } else if (ev.transformFlash > 0.4) {
-            ctx.filter = 'brightness(1.6)';
-          }
-          ctx.drawImage(pSprite, -pSize / 2, -pSize + 8, pSize, pSize);
-          ctx.filter = 'none';
-          ctx.restore();
-
-          // Orbiting floating void/chimera eyes!
-          if (pApp.floatingEyes > 0) {
-            for (let i = 0; i < Math.min(4, pApp.floatingEyes); i += 1) {
-              const ang = t * 2.4 + (i * Math.PI * 2) / Math.min(4, pApp.floatingEyes);
-              const ex = pX + Math.cos(ang) * (pSize * 0.42);
-              const ey = groundY - pSize * 0.5 + Math.sin(ang * 1.4) * 18;
-              ctx.fillStyle = '#9bff3b';
+            // Synergy aura ring
+            if (mApp.auraColors.length > 0 && !isDown) {
+              ctx.strokeStyle = `${mApp.auraColors[0]}aa`;
+              ctx.lineWidth = 2.4;
               ctx.beginPath();
-              ctx.arc(ex, ey, 5.5, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.fillStyle = '#120821';
+              ctx.ellipse(mx, my + 2, pSize * 0.38, 9, 0, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+
+            // Transform flash on active member
+            if (isEditing && ev.transformFlash > 0.02) {
+              const rad = (1 - ev.transformFlash) * pSize * 0.85 + 14;
+              ctx.strokeStyle = `rgba(255, 240, 100, ${ev.transformFlash})`;
+              ctx.lineWidth = 5 * ev.transformFlash;
               ctx.beginPath();
-              ctx.arc(ex + 1, ey, 2.8, 0, Math.PI * 2);
-              ctx.fill();
+              ctx.arc(mx, my - pSize * 0.45, rad, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+
+            ctx.save();
+            ctx.imageSmoothingEnabled = true;
+            ctx.globalAlpha = isDown ? 0.35 : 1;
+            ctx.translate(mx, my + (isDown ? 0 : bob));
+            ctx.scale(squashX, isDown ? 0.55 : squashY);
+            if (mApp.chimeraGlitch && Math.sin(t * 19 + origIdx) > 0.88) {
+              ctx.globalAlpha = 0.5;
+              ctx.drawImage(mSprite, -pSize / 2 - 3, -pSize + 8, pSize, pSize);
+              ctx.drawImage(mSprite, -pSize / 2 + 3, -pSize + 8, pSize, pSize);
+              ctx.globalAlpha = isDown ? 0.35 : 1;
+            }
+            if (ev.playerHurt > 0.3 && member.role === 'front') {
+              ctx.filter = 'brightness(1.7) saturate(0.5)';
+            } else if (isEditing && ev.transformFlash > 0.4) {
+              ctx.filter = 'brightness(1.5)';
+            }
+            ctx.drawImage(mSprite, -pSize / 2, -pSize + 8, pSize, pSize);
+            ctx.filter = 'none';
+            ctx.restore();
+
+            // Mini HP bar when squad > 1
+            if (unlockedSquad.length > 1) {
+              const bw = 40;
+              const bx = mx - bw / 2;
+              const by = my + 9;
+              ctx.fillStyle = 'rgba(20, 8, 36, 0.72)';
+              ctx.fillRect(bx - 1, by - 1, bw + 2, 6);
+              ctx.fillStyle = isDown ? '#8a8298' : '#52e698';
+              ctx.fillRect(bx, by, Math.round(bw * Math.max(0, Math.min(1, hpVal / maxVal))), 4);
+            }
+
+            // Orbiting floating eyes
+            if (mApp.floatingEyes > 0 && !isDown) {
+              const eyeCount = Math.min(3, mApp.floatingEyes);
+              for (let i = 0; i < eyeCount; i += 1) {
+                const ang = t * 2.4 + origIdx + (i * Math.PI * 2) / eyeCount;
+                const ex = mx + Math.cos(ang) * (pSize * 0.4);
+                const ey = my - pSize * 0.48 + Math.sin(ang * 1.4) * 12;
+                ctx.fillStyle = '#9bff3b';
+                ctx.beginPath();
+                ctx.arc(ex, ey, 4.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#120821';
+                ctx.beginPath();
+                ctx.arc(ex + 1, ey, 2.2, 0, Math.PI * 2);
+                ctx.fill();
+              }
             }
           }
 
@@ -482,11 +496,16 @@ export function BattleStage() {
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  const pRatio = Math.max(0, Math.min(1, playerHp / Math.max(1, playerMaxHp)));
+  const pRatio = Math.max(0, Math.min(1, activeHp / Math.max(1, activeMaxHp)));
   const eRatio = Math.max(0, Math.min(1, enemy.hp / Math.max(1, enemy.maxHp)));
+  const shieldRatio = enemy.maxShield > 0 ? Math.max(0, Math.min(1, enemy.shield / enemy.maxShield)) : 0;
+  const enemyElemMeta = FAMILY_META[enemy.shieldElement ?? enemy.family];
 
   return (
     <div className="battle-stage">
+      <div style={{ position: 'absolute', top: 34, left: 8, zIndex: 25 }}>
+        <CodeTag file="src/ui/BattleStage.tsx" label="戰鬥舞台" />
+      </div>
       <canvas ref={canvasRef} width={420} height={260} className="battle-canvas" />
 
       <div className="stage-top-pill">
@@ -512,9 +531,9 @@ export function BattleStage() {
       <div className="stage-hp-overlay">
         <div className="hp-box">
           <div className="hp-label">
-            <span>Lv.{save.level} 怪寶</span>
+            <span>Lv.{save.level} {activeMember.name}</span>
             <span>
-              {Math.ceil(playerHp)}/{Math.ceil(playerMaxHp)}
+              {Math.ceil(activeHp)}/{Math.ceil(activeMaxHp)}
             </span>
           </div>
           <div className="hp-track">
@@ -524,7 +543,20 @@ export function BattleStage() {
 
         <div className="hp-box right">
           <div className="hp-label">
-            <span className={enemy.isBoss ? 'boss-name' : ''}>{enemy.name}</span>
+            <span className={enemy.isBoss ? 'boss-name' : ''}>
+              <span
+                className="fam-badge"
+                style={{
+                  background: enemyElemMeta.color,
+                  fontSize: 9,
+                  padding: '0 4px',
+                  marginRight: 4,
+                }}
+              >
+                {enemyElemMeta.badge}
+              </span>
+              {enemy.name}
+            </span>
             <span>
               {Math.ceil(enemy.hp)}/{Math.ceil(enemy.maxHp)}
             </span>
@@ -532,6 +564,14 @@ export function BattleStage() {
           <div className="hp-track">
             <div className={`hp-fill ${enemy.isBoss ? 'boss' : 'enemy'}`} style={{ width: `${eRatio * 100}%` }} />
           </div>
+          {enemy.maxShield > 0 && enemy.shield > 0 && (
+            <div className="hp-track" style={{ marginTop: 2, height: 5 }}>
+              <div
+                className="hp-fill"
+                style={{ width: `${shieldRatio * 100}%`, background: enemyElemMeta.color }}
+              />
+            </div>
+          )}
         </div>
       </div>
     </div>
